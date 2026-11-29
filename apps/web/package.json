@@ -11,7 +11,10 @@
     "i18n:generate": "gt generate",
     "preview": "vp preview",
     "test": "vp test run --passWithNoTests --project unit --project browser",
-    "i18n:translate": "gt translate"
+    "i18n:translate": "gt translate",
+    "dev:awp": "vp dev --config awp/vite.config.ts",
+    "build:awp": "vp build --config awp/vite.config.ts",
+    "test:awp": "vp test run --config awp/vite.config.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

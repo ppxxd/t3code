@@ -30,6 +30,7 @@
   },
   "include": [
     "src",
+    "awp",
     "vite",
     "vite.config.ts",
     "vercel.ts",

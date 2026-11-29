@@ -1,3 +1,19 @@
+# Workdesk AWP — unofficial fork
+
+Локальное рабочее место тимлида / product owner на основе T3 Code. Неофициальный проект, не связанный с T3 Tools. Пять экранов работают на мок-данных; внешние Git/Jira-системы не изменяются.
+
+```sh
+vp install
+vp run dev:awp
+# http://127.0.0.1:4310/
+```
+
+Проверки: `vp run test:awp`, `vp run build:awp`. Архитектура и подключение MCP / Google Code Review: [docs/AWP.md](docs/AWP.md).
+
+Ниже сохранена документация исходного проекта. Обычный интерфейс агентов запускается через `vp run dev`.
+
+---
+
 <p align="center">
   <a href="https://t3.codes">
     <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
