@@ -18,7 +18,8 @@ import {
   type BrowserData,
   type SettingsRepository,
 } from "./storage/browser";
-import type { AwpStorage, ReviewArtifact } from "./storage/contracts";
+import { HttpAwpStorage } from "./rpc/storage";
+import type { AwpEvent, AwpStorage, ReviewArtifact } from "./storage/contracts";
 import { MemoryAwpStorage } from "./storage/memory";
 import { contextKey, observation } from "./storage/observation";
 import type { DataProvider } from "./providers/contracts";
@@ -46,6 +47,10 @@ interface AwpState {
   stale: boolean;
   expiresAt: number | null;
   storageReady: boolean;
+  durable: boolean;
+  events: readonly AwpEvent[];
+  historyLoading: boolean;
+  historyError: string | null;
   reviewHistory: readonly ReviewArtifact[];
   receipts: readonly ActionReceipt[];
   reports: readonly ReviewReport[];
@@ -55,6 +60,7 @@ interface AwpState {
   notice: string | null;
   storageWarning: string | null;
   initialize(): Promise<void>;
+  loadHistory(): Promise<void>;
   checkCache(): void;
   refresh(): Promise<void>;
   saveSettings(settings: Settings): void;
@@ -192,6 +198,10 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
       expiresAt: null,
       stale: false,
       storageReady: false,
+      durable: false,
+      events: [],
+      historyLoading: false,
+      historyError: null,
       receipts: initial.receipts
         .filter((r) => r.scope === contextKey(initial.settings))
         .map((r) => r.receipt),
@@ -207,14 +217,31 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         initialization = (async () => {
           const info = await storage.initialize();
           if (info.schemaVersion !== 1) throw new Error("Unsupported AWP storage schema version");
-          for (const artifact of initial.reviews) await storage.saveReview(artifact);
-          const reviews = await storage.listReviews(contextKey(get().settings));
+          for (const scope of new Set(initial.reviews.map((r) => r.scope))) {
+            const saved = await storage.listReviews(scope);
+            for (const artifact of initial.reviews.filter((r) => r.scope === scope)) {
+              const prior = saved.find((r) => r.id === artifact.id);
+              if (!prior || Date.parse(prior.createdAt) < Date.parse(artifact.createdAt))
+                await storage.saveReview(artifact);
+            }
+          }
+          const scope = contextKey(get().settings);
+          const [reviews, events] = await Promise.all([
+            storage.listReviews(scope),
+            storage.listEvents(scope),
+          ]);
           const merged = new Map(
             get().reviewHistory.map((r) => [JSON.stringify([r.scope, r.id]), r]),
           );
           for (const review of reviews)
             merged.set(JSON.stringify([review.scope, review.id]), review);
-          set({ storageReady: true, storageWarning, reviewHistory: [...merged.values()] });
+          set({
+            storageReady: true,
+            events: scope === contextKey(get().settings) ? events : get().events,
+            durable: info.durable,
+            storageWarning,
+            reviewHistory: [...merged.values()],
+          });
           persist();
         })().catch((cause: unknown) => {
           initialization = null;
@@ -226,6 +253,28 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         });
         return initialization;
       },
+      async loadHistory() {
+        if (get().loading || get().operation) return;
+        const token = generation;
+        const scope = contextKey(get().settings);
+        set({ historyLoading: true, historyError: null });
+        try {
+          await get().initialize();
+          const [events, reviews] = await Promise.all([
+            storage.listEvents(scope),
+            storage.listReviews(scope),
+          ]);
+          if (token !== generation) return;
+          set({
+            events,
+            reviewHistory: [...get().reviewHistory.filter((r) => r.scope !== scope), ...reviews],
+          });
+        } catch (cause) {
+          if (token === generation) set({ historyError: message(cause) });
+        } finally {
+          if (token === generation) set({ historyLoading: false });
+        }
+      },
       checkCache() {
         set({ stale: get().expiresAt !== null && now() >= get().expiresAt! });
       },
@@ -236,7 +285,7 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         pending = new AbortController();
         const signal = pending.signal;
         const { settings, receipts } = get();
-        set({ loading: true, error: null, notice: null });
+        set({ loading: true, historyLoading: false, error: null, notice: null });
         try {
           await get().initialize();
           if (token !== generation || signal.aborted) return;
@@ -257,13 +306,14 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
           });
           if (token !== generation || signal.aborted) return;
           await storage.observe(observation(settings, snapshot), signal);
+          const events = await storage.listEvents(contextKey(settings));
           if (token !== generation || signal.aborted) return;
           const expiresAt = now() + cacheTtlMs;
           const cache = [
             { key: contextKey(settings), snapshot, expiresAt },
             ...get().cache.filter((c) => c.key !== contextKey(settings)),
           ].slice(0, 4);
-          set({ snapshot, cache, expiresAt, stale: false });
+          set({ snapshot, cache, expiresAt, stale: false, events });
         } catch (cause) {
           if (token === generation && !signal.aborted) {
             pending?.abort();
@@ -285,6 +335,9 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         const cached = get().cache.find((c) => c.key === key);
         set({
           settings,
+          events: [],
+          historyError: null,
+          historyLoading: false,
           snapshot: cached?.snapshot ?? null,
           expiresAt: cached?.expiresAt ?? null,
           stale: cached ? now() >= cached.expiresAt : false,
@@ -296,6 +349,7 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
           notice: "Настройки сохранены. Нажмите Refresh для обновления данных.",
         });
         persist();
+        void get().loadHistory();
       },
       runReview(pr) {
         return action(
@@ -364,5 +418,8 @@ function browserSettings(): SettingsRepository | undefined {
     return undefined;
   }
 }
-export const awpStore = createAwpStore({ settingsRepository: browserSettings() });
+export const awpStore = createAwpStore({
+  settingsRepository: browserSettings(),
+  storage: new HttpAwpStorage(),
+});
 export const useAwpStore = <T>(selector: (state: AwpState) => T): T => useStore(awpStore, selector);

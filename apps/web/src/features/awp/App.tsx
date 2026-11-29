@@ -18,6 +18,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Layers3,
+  History as HistoryIcon,
 } from "lucide-react";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { useEffect, useState } from "react";
@@ -28,6 +29,7 @@ import { Reviews } from "./pages/Reviews";
 import { Team } from "./pages/Team";
 import { Releases } from "./pages/Releases";
 import { Settings } from "./pages/Settings";
+import { History } from "./pages/History";
 import { useAwpStore } from "./store";
 import { Avatar, AwpLink, EmptyState } from "./ui";
 
@@ -36,6 +38,7 @@ const navigation = [
   { to: "/reviews", label: "Reviews", icon: PullRequestGlyph.pullRequest },
   { to: "/team", label: "Team", icon: Users },
   { to: "/releases", label: "Releases", icon: Package },
+  { to: "/history", label: "История", icon: HistoryIcon },
   { to: "/settings", label: "Settings", icon: Settings2 },
 ];
 export function applyInitialTheme() {
@@ -274,6 +277,7 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: "/reviews", component: Reviews }),
   createRoute({ getParentRoute: () => rootRoute, path: "/team", component: Team }),
   createRoute({ getParentRoute: () => rootRoute, path: "/releases", component: Releases }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/history", component: History }),
   createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: Settings }),
 ]);
 const router = createRouter({ routeTree, defaultPreload: "intent" });

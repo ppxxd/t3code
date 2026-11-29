@@ -1,4 +1,6 @@
 import * as Schema from "effect/Schema";
+import { ProviderKind, IssueStatus, PrState } from "@t3tools/contracts/awp";
+export { ProviderKind, IssueStatus };
 
 const Text = Schema.String.check(Schema.isMinLength(1));
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -17,7 +19,6 @@ export const HttpsUrl = Schema.String.check(
     { toJsonSchema: () => [{ type: "string", format: "uri", pattern: "^https://" }, true] },
   ),
 );
-export const ProviderKind = Schema.Literals(["mock", "mcp"]);
 export type ProviderKind = typeof ProviderKind.Type;
 export const TeamMember = Schema.Struct({
   id: Text,
@@ -61,8 +62,8 @@ export const PullRequest = Schema.Struct({
   description: Text,
   author: Text,
   reviewers: Schema.Array(Text),
-  state: Schema.Literals(["open", "draft", "merged", "closed"]),
-  reviewState: Schema.Literals(["pending", "approved", "changes_requested"]),
+  state: PrState.fields.state,
+  reviewState: PrState.fields.reviewState,
   ci: Schema.Literals(["passed", "failed", "running", "pending"]),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -74,7 +75,6 @@ export const PullRequest = Schema.Struct({
   files: Schema.Array(ChangedFile),
 });
 export type PullRequest = typeof PullRequest.Type;
-export const IssueStatus = Schema.Literals(["todo", "in_progress", "review", "done", "blocked"]);
 export type IssueStatus = typeof IssueStatus.Type;
 export const JiraIssue = Schema.Struct({
   id: Text,

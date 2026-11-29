@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./awpMemoryStorage": {
+      "types": "./src/awpMemoryStorage.ts",
+      "import": "./src/awpMemoryStorage.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

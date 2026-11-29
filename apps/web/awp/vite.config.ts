@@ -1,3 +1,4 @@
+import { awpStoragePlugin } from "./server/storagePlugin";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite-plus";
 import { playwright } from "vite-plus/test/browser-playwright";
@@ -6,7 +7,7 @@ import { tailwindPlugins } from "../vite/tailwind";
 
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [react({ compiler: true }), tailwindPlugins(false)],
+  plugins: [awpStoragePlugin(), react({ compiler: true }), tailwindPlugins(false)],
   resolve: { alias: { "~": `${import.meta.dirname}/../src` }, dedupe: ["react", "react-dom"] },
   server: {
     host: "127.0.0.1",
@@ -18,7 +19,13 @@ export default defineConfig({
   build: { outDir: "../dist/awp", emptyOutDir: true },
   test: {
     projects: [
-      { extends: true, test: { name: "awp-unit", include: ["../src/features/awp/**/*.test.ts"] } },
+      {
+        extends: true,
+        test: {
+          name: "awp-unit",
+          include: ["../src/features/awp/**/*.test.ts", "server/**/*.test.ts"],
+        },
+      },
       {
         extends: true,
         test: {

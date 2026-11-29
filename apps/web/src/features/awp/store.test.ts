@@ -66,6 +66,7 @@ describe("AWP refresh and persistence", () => {
     await store.getState().refresh();
     expect(store.getState().error).toBeNull();
     expect(store.getState().snapshot).not.toBe(snapshot);
+    expect(store.getState().historyLoading).toBe(false);
   });
   it("isolates Mock and MCP caches and restores the matching scope", async () => {
     const store = createAwpStore({ providerFactory: factory, now: () => now });
@@ -205,4 +206,53 @@ it("records only successful changed observations and saves compact review artifa
   store.getState().saveSettings({ ...defaultSettings, mockFailure: true });
   await store.getState().refresh();
   expect(await history.listEvents(scope)).toEqual(events);
+});
+
+it("restores history before provider reads and keeps newer durable reviews over browser copies", async () => {
+  const storage = new MemoryAwpStorage();
+  await storage.initialize();
+  const scope = contextKey(defaultSettings);
+  const old = {
+    schemaVersion: 1 as const,
+    scope,
+    source: "mock" as const,
+    sensitivity: "internal" as const,
+    id: "r",
+    prId: "p",
+    repository: "repo",
+    headSha: "sha",
+    createdAt: "2026-11-29T12:00:00Z",
+    verdict: "clear" as const,
+    findingsCount: 0,
+    blockersCount: 0,
+    summary: "old browser copy",
+  };
+  const recent = { ...old, createdAt: "2026-11-30T12:00:00Z", summary: "new server summary" };
+  await storage.saveReview(recent);
+  await storage.observe({
+    scope,
+    source: "mock",
+    observedAt: "2026-11-30T12:00:00Z",
+    issues: [{ entityId: "APP-1", status: "todo" }],
+    pullRequests: [],
+  });
+  await storage.observe({
+    scope,
+    source: "mock",
+    observedAt: "2026-11-30T12:00:00Z",
+    issues: [{ entityId: "APP-1", status: "done" }],
+    pullRequests: [],
+  });
+  const store = createAwpStore({
+    storage,
+    settingsRepository: {
+      load: () => ({ schemaVersion: 2, settings: defaultSettings, receipts: [], reviews: [old] }),
+      save: () => {},
+    },
+  });
+  await store.getState().initialize();
+  expect(store.getState().snapshot).toBeNull();
+  expect(store.getState().events).toHaveLength(1);
+  expect(store.getState().reviewHistory).toEqual([recent]);
+  expect(await storage.listReviews(scope)).toEqual([recent]);
 });

@@ -14,6 +14,7 @@
     "i18n:translate": "gt translate",
     "dev:awp": "vp dev --config awp/vite.config.ts",
     "build:awp": "vp build --config awp/vite.config.ts",
+    "preview:awp": "vp preview --config awp/vite.config.ts",
     "test:awp": "vp test run --config awp/vite.config.ts"
   },
   "dependencies": {

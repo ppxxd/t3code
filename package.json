@@ -66,6 +66,7 @@
     "sync:repos": "node scripts/sync-reference-repos.ts",
     "dev:awp": "vp run --filter @t3tools/web dev:awp",
     "build:awp": "vp run --filter @t3tools/web build:awp",
+    "preview:awp": "vp run --filter @t3tools/web preview:awp",
     "test:awp": "vp run --filter @t3tools/web test:awp",
     "test:awp:h2": "node scripts/test-awp-h2.mjs"
   },
