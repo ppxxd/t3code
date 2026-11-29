@@ -3,8 +3,8 @@ import * as Schema from "effect/Schema";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import {
-  ActionReceipt,
-  ReviewReport,
+  type ActionReceipt,
+  type ReviewReport,
   Settings,
   Snapshot,
   type CommentInput,
@@ -12,44 +12,41 @@ import {
   type ReviewDecision,
 } from "./domain";
 import { defaultSettings } from "./fixtures";
-import { repositoryKey } from "./mapping";
+import {
+  BrowserSettingsRepository,
+  compactReview,
+  type BrowserData,
+  type SettingsRepository,
+} from "./storage/browser";
+import type { AwpStorage, ReviewArtifact } from "./storage/contracts";
+import { MemoryAwpStorage } from "./storage/memory";
+import { contextKey, observation } from "./storage/observation";
 import type { DataProvider } from "./providers/contracts";
 import { McpAgentProvider } from "./providers/mcp";
 import { MockProvider } from "./providers/mock";
 
-const STORAGE_KEY = "workdesk.awp.v1";
-const CacheEntry = Schema.Struct({ key: Schema.String, snapshot: Snapshot });
-const Persisted = Schema.Struct({
-  version: Schema.Literal(1),
-  settings: Settings,
-  cache: Schema.Array(CacheEntry),
-  receipts: Schema.Array(ActionReceipt),
-  reports: Schema.Array(ReviewReport),
-});
-const decodePersisted = Schema.decodeUnknownSync(Persisted);
 const decodeSnapshot = Schema.decodeSync(Snapshot);
 const decodeSettings = Schema.decodeSync(Settings);
-type Persisted = typeof Persisted.Type;
-type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 type ProviderFactory = (settings: Settings, receipts: readonly ActionReceipt[]) => DataProvider;
-const contextKey = (settings: Settings) =>
-  JSON.stringify([
-    settings.provider,
-    settings.repositories.map(repositoryKey).toSorted(),
-    settings.jiraUrl.replace(/\/$/, ""),
-    settings.jiraProjects.toSorted(),
-    settings.jiraBoards.toSorted(),
-    settings.gitLogin.toLowerCase(),
-    settings.jiraLogin,
-    settings.team.map((p) => [p.id, p.name, p.gitLogin, p.jiraLogin, p.role]),
-  ]);
+type CacheEntry = { readonly key: string; readonly snapshot: Snapshot; readonly expiresAt: number };
+interface AwpStoreOptions {
+  readonly settingsRepository?: SettingsRepository | undefined;
+  readonly storage?: AwpStorage;
+  readonly providerFactory?: ProviderFactory;
+  readonly now?: () => number;
+  readonly cacheTtlMs?: number;
+}
 const message = (cause: unknown) =>
   cause instanceof Error ? cause.message : "Не удалось получить данные. Повторите попытку.";
 
 interface AwpState {
   settings: Settings;
   snapshot: Snapshot | null;
-  cache: readonly (typeof CacheEntry.Type)[];
+  cache: readonly CacheEntry[];
+  stale: boolean;
+  expiresAt: number | null;
+  storageReady: boolean;
+  reviewHistory: readonly ReviewArtifact[];
   receipts: readonly ActionReceipt[];
   reports: readonly ReviewReport[];
   loading: boolean;
@@ -57,39 +54,61 @@ interface AwpState {
   error: string | null;
   notice: string | null;
   storageWarning: string | null;
+  initialize(): Promise<void>;
+  checkCache(): void;
   refresh(): Promise<void>;
   saveSettings(settings: Settings): void;
   runReview(pr: PullRequest): Promise<boolean>;
   decide(pr: PullRequest, decision: ReviewDecision, body: string): Promise<boolean>;
   comment(input: CommentInput): Promise<boolean>;
 }
-export function createAwpStore(
-  storage?: Storage,
-  factory: ProviderFactory = (s, receipts) =>
-    s.provider === "mock" ? new MockProvider(s, receipts) : new McpAgentProvider(s),
-) {
-  let initial: Persisted = {
-    version: 1,
+export function createAwpStore(options: AwpStoreOptions = {}) {
+  const {
+    settingsRepository,
+    storage = new MemoryAwpStorage(),
+    now = Date.now,
+    cacheTtlMs = 5 * 60_000,
+    providerFactory: factory = (s, receipts) =>
+      s.provider === "mock" ? new MockProvider(s, receipts) : new McpAgentProvider(s),
+  } = options;
+  if (!Number.isFinite(cacheTtlMs) || cacheTtlMs <= 0) throw new Error("Invalid cache TTL");
+  let initial: BrowserData = {
+    schemaVersion: 2,
     settings: defaultSettings,
-    cache: [],
     receipts: [],
-    reports: [],
+    reviews: [],
   };
   let storageWarning: string | null = null;
   try {
-    const raw = storage?.getItem(STORAGE_KEY);
-    if (raw) initial = decodePersisted(JSON.parse(raw) as unknown);
+    initial = settingsRepository?.load() ?? initial;
   } catch {
     storageWarning =
-      "Локальные данные недоступны или повреждены. Загружены настройки по умолчанию.";
+      "Локальные данные недоступны или повреждены. Исходные данные сохранены; загружены настройки по умолчанию.";
   }
+  let scopedReceipts = initial.receipts;
+  let initialization: Promise<void> | null = null;
   let generation = 0;
   let pending: AbortController | null = null;
   const store = createStore<AwpState>()((set, get) => {
+    function persist() {
+      try {
+        settingsRepository?.save({
+          schemaVersion: 2,
+          settings: get().settings,
+          receipts: scopedReceipts,
+          reviews: get().reviewHistory,
+        });
+      } catch {
+        set({
+          storageWarning:
+            "Не удалось сохранить локальные данные. Исходные данные не удалены; изменения доступны до закрытия вкладки.",
+        });
+      }
+    }
     async function action<T>(
       label: string,
       invoke: (provider: DataProvider, signal: AbortSignal) => Promise<T>,
-      apply: (result: T) => Partial<AwpState>,
+      apply: (result: T, signal: AbortSignal) => Promise<Partial<AwpState>> | Partial<AwpState>,
     ): Promise<boolean> {
       if (get().operation || get().loading) return false;
       const token = generation;
@@ -98,15 +117,20 @@ export function createAwpStore(
       const { settings, receipts } = get();
       set({ operation: label, error: null, notice: null });
       try {
+        await get().initialize();
+        if (token !== generation || signal.aborted) return false;
         const result = await invoke(factory(settings, receipts), signal);
         if (token !== generation || signal.aborted) return false;
+        const applied = await apply(result, signal);
+        if (token !== generation || signal.aborted) return false;
         set({
-          ...apply(result),
+          ...applied,
           notice:
             settings.provider === "mock"
               ? `${label}: сохранено локально в Mock. Внешние системы не изменялись.`
               : `${label}: подтверждено провайдером.`,
         });
+        persist();
         return true;
       } catch (cause) {
         if (token === generation && !signal.aborted) set({ error: message(cause) });
@@ -121,7 +145,7 @@ export function createAwpStore(
     function applyReceipt(receipt: ActionReceipt): Partial<AwpState> {
       const state = get();
       const updatePR = (pr: PullRequest): PullRequest =>
-        pr.id !== receipt.prId
+        pr.id !== receipt.prId || pr.headSha !== receipt.headSha
           ? pr
           : {
               ...pr,
@@ -144,12 +168,18 @@ export function createAwpStore(
             })),
           }
         : null;
+      const receipts = [...state.receipts, receipt].slice(-100);
+      const scope = contextKey(state.settings);
+      scopedReceipts = [
+        ...scopedReceipts.filter((r) => r.scope !== scope),
+        ...receipts.map((r) => ({ scope, receipt: r })),
+      ];
       return {
-        receipts: [...state.receipts, receipt].slice(-100),
+        receipts,
         snapshot,
         cache: snapshot
           ? [
-              { key: contextKey(state.settings), snapshot },
+              { key: contextKey(state.settings), snapshot, expiresAt: state.expiresAt ?? now() },
               ...state.cache.filter((c) => c.key !== contextKey(state.settings)),
             ].slice(0, 4)
           : state.cache,
@@ -157,15 +187,48 @@ export function createAwpStore(
     }
     return {
       settings: initial.settings,
-      cache: initial.cache,
-      snapshot: initial.cache.find((c) => c.key === contextKey(initial.settings))?.snapshot ?? null,
-      receipts: initial.receipts,
-      reports: initial.reports,
+      cache: [],
+      snapshot: null,
+      expiresAt: null,
+      stale: false,
+      storageReady: false,
+      receipts: initial.receipts
+        .filter((r) => r.scope === contextKey(initial.settings))
+        .map((r) => r.receipt),
+      reports: [],
+      reviewHistory: initial.reviews,
       loading: false,
       operation: null,
       error: null,
       notice: null,
       storageWarning,
+      initialize() {
+        if (initialization) return initialization;
+        initialization = (async () => {
+          const info = await storage.initialize();
+          if (info.schemaVersion !== 1) throw new Error("Unsupported AWP storage schema version");
+          for (const artifact of initial.reviews) await storage.saveReview(artifact);
+          const reviews = await storage.listReviews(contextKey(get().settings));
+          const merged = new Map(
+            get().reviewHistory.map((r) => [JSON.stringify([r.scope, r.id]), r]),
+          );
+          for (const review of reviews)
+            merged.set(JSON.stringify([review.scope, review.id]), review);
+          set({ storageReady: true, storageWarning, reviewHistory: [...merged.values()] });
+          persist();
+        })().catch((cause: unknown) => {
+          initialization = null;
+          set({
+            storageReady: false,
+            storageWarning: `Хранилище не инициализировано: ${message(cause)}`,
+          });
+          throw cause;
+        });
+        return initialization;
+      },
+      checkCache() {
+        set({ stale: get().expiresAt !== null && now() >= get().expiresAt! });
+      },
       async refresh() {
         if (get().loading || get().operation) return;
         const token = ++generation;
@@ -175,6 +238,8 @@ export function createAwpStore(
         const { settings, receipts } = get();
         set({ loading: true, error: null, notice: null });
         try {
+          await get().initialize();
+          if (token !== generation || signal.aborted) return;
           const provider = factory(settings, receipts);
           const options = { signal };
           const [pullRequests, myIssues, team, releases] = await Promise.all([
@@ -188,18 +253,21 @@ export function createAwpStore(
             myIssues,
             team,
             releases,
-            updatedAt: new Date().toISOString(),
+            updatedAt: new Date(now()).toISOString(),
           });
           if (token !== generation || signal.aborted) return;
+          await storage.observe(observation(settings, snapshot), signal);
+          if (token !== generation || signal.aborted) return;
+          const expiresAt = now() + cacheTtlMs;
           const cache = [
-            { key: contextKey(settings), snapshot },
+            { key: contextKey(settings), snapshot, expiresAt },
             ...get().cache.filter((c) => c.key !== contextKey(settings)),
           ].slice(0, 4);
-          set({ snapshot, cache });
+          set({ snapshot, cache, expiresAt, stale: false });
         } catch (cause) {
           if (token === generation && !signal.aborted) {
             pending?.abort();
-            set({ error: message(cause) });
+            set({ error: message(cause), stale: get().snapshot !== null });
           }
         } finally {
           if (token === generation) {
@@ -213,32 +281,59 @@ export function createAwpStore(
         generation++;
         pending?.abort();
         pending = null;
+        const key = contextKey(settings);
+        const cached = get().cache.find((c) => c.key === key);
         set({
           settings,
-          snapshot: get().cache.find((c) => c.key === contextKey(settings))?.snapshot ?? null,
+          snapshot: cached?.snapshot ?? null,
+          expiresAt: cached?.expiresAt ?? null,
+          stale: cached ? now() >= cached.expiresAt : false,
+          receipts: scopedReceipts.filter((r) => r.scope === key).map((r) => r.receipt),
+          reports: key === contextKey(get().settings) ? get().reports : [],
           loading: false,
           operation: null,
           error: null,
           notice: "Настройки сохранены. Нажмите Refresh для обновления данных.",
         });
+        persist();
       },
       runReview(pr) {
         return action(
           "Code Review",
           (p, signal) => p.runCodeReview({ prId: pr.id, headSha: pr.headSha }, { signal }),
-          (report) => ({
-            reports: [
-              ...get().reports.filter(
-                (r) =>
-                  !(
-                    r.prId === report.prId &&
-                    r.headSha === report.headSha &&
-                    r.source === report.source
-                  ),
-              ),
+          async (report, signal) => {
+            const artifact = compactReview(
               report,
-            ].slice(-30),
-          }),
+              contextKey(get().settings),
+              pr.repositoryUrl,
+              get().settings.provider,
+            );
+            try {
+              await storage.saveReview(artifact, signal);
+            } catch (cause) {
+              if (signal.aborted) throw cause;
+              set({ storageWarning: `Отчёт получен, но не сохранён в истории: ${message(cause)}` });
+            }
+            return {
+              reports: [
+                ...get().reports.filter(
+                  (r) =>
+                    !(
+                      r.prId === report.prId &&
+                      r.headSha === report.headSha &&
+                      r.source === report.source
+                    ),
+                ),
+                report,
+              ].slice(-30),
+              reviewHistory: [
+                ...get().reviewHistory.filter(
+                  (r) => !(r.scope === artifact.scope && r.id === artifact.id),
+                ),
+                artifact,
+              ],
+            };
+          },
         );
       },
       decide(pr, decision, body) {
@@ -258,41 +353,16 @@ export function createAwpStore(
       },
     };
   });
-  if (storage)
-    store.subscribe((state, previous) => {
-      if (
-        state.settings === previous.settings &&
-        state.cache === previous.cache &&
-        state.receipts === previous.receipts &&
-        state.reports === previous.reports
-      )
-        return;
-      try {
-        storage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({
-            version: 1,
-            settings: state.settings,
-            cache: state.cache,
-            receipts: state.receipts,
-            reports: state.reports,
-          }),
-        );
-      } catch {
-        store.setState({
-          storageWarning:
-            "Не удалось сохранить данные в localStorage. Изменения доступны до закрытия вкладки.",
-        });
-      }
-    });
   return store;
 }
-function browserStorage(): Storage | undefined {
+function browserSettings(): SettingsRepository | undefined {
   try {
-    return typeof window === "undefined" ? undefined : window.localStorage;
+    return typeof window === "undefined"
+      ? undefined
+      : new BrowserSettingsRepository(window.localStorage);
   } catch {
     return undefined;
   }
 }
-export const awpStore = createAwpStore(browserStorage());
+export const awpStore = createAwpStore({ settingsRepository: browserSettings() });
 export const useAwpStore = <T>(selector: (state: AwpState) => T): T => useStore(awpStore, selector);

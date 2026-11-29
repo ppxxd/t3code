@@ -20,7 +20,7 @@ import {
   Layers3,
 } from "lucide-react";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Dashboard } from "./pages/Dashboard";
@@ -49,6 +49,16 @@ export function applyInitialTheme() {
 }
 function Shell() {
   const state = useAwpStore((s) => s);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize the cache TTL with the browser clock and focus after background suspension.
+  useEffect(() => {
+    if (state.expiresAt === null || state.stale) return;
+    const timer = window.setTimeout(state.checkCache, Math.max(0, state.expiresAt - Date.now()));
+    window.addEventListener("focus", state.checkCache);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", state.checkCache);
+    };
+  }, [state.expiresAt, state.stale, state.checkCache]);
   const pathname = useLocation({ select: (l) => l.pathname });
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
   const [sidebar, setSidebar] = useState(true);
@@ -161,7 +171,7 @@ function Shell() {
               {state.loading
                 ? "Обновление…"
                 : state.snapshot
-                  ? `Обновлено ${new Date(state.snapshot.updatedAt).toLocaleTimeString("ru-RU")}`
+                  ? `${state.stale ? "Данные устарели · " : "Обновлено "}${new Date(state.snapshot.updatedAt).toLocaleTimeString("ru-RU")}`
                   : "Данные не загружены"}
             </span>
             <Button
