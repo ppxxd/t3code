@@ -134,6 +134,8 @@ export function storageMiddleware(storage: FileAwpStorage, agent?: GigacodeAgent
           return storage.initialize();
         case "listEvents":
           return storage.listEvents(input.scope);
+        case "listDailySnapshots":
+          return storage.listDailySnapshots(input.scope);
         case "listReviews":
           return storage.listReviews(input.scope);
         case "mutate":

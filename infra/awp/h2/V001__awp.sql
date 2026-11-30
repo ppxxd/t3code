@@ -34,3 +34,12 @@ CREATE TABLE IF NOT EXISTS awp_observation_baseline (
   state_json CLOB NOT NULL,
   PRIMARY KEY (scope_id, entity_id, event_type)
 );
+
+CREATE TABLE IF NOT EXISTS awp_daily_snapshot (
+  scope_id CHAR(64) NOT NULL REFERENCES awp_scope(scope_id),
+  snapshot_date DATE NOT NULL,
+  observed_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  sensitivity VARCHAR(16) NOT NULL CHECK (sensitivity IN ('internal', 'sensitive')),
+  payload_json CLOB NOT NULL,
+  PRIMARY KEY (scope_id, snapshot_date)
+);

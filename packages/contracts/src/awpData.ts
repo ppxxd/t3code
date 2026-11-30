@@ -1,6 +1,13 @@
 import * as Schema from "effect/Schema";
-import { ProviderKind, IssueStatus, PrState, UtcTimestamp, CalendarDate } from "./awp.ts";
-export { ProviderKind, IssueStatus };
+import {
+  ProviderKind,
+  IssueStatus,
+  PrState,
+  UtcTimestamp,
+  CalendarDate,
+  StatusCounts,
+} from "./awp.ts";
+export { ProviderKind, IssueStatus, StatusCounts };
 
 const Text = Schema.String.check(Schema.isMinLength(1));
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -108,13 +115,6 @@ export const TeamActivity = Schema.Struct({
   summarySource: Schema.Literals(["mock", "agent"]),
 });
 export type TeamActivity = typeof TeamActivity.Type;
-export const StatusCounts = Schema.Struct({
-  todo: Count,
-  in_progress: Count,
-  review: Count,
-  done: Count,
-  blocked: Count,
-});
 export const ReleaseSummary = Schema.Struct({
   release: Release,
   issues: Schema.Array(JiraIssue),

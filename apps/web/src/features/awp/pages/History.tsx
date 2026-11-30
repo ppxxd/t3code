@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Standalone AWP is Russian-only and does not mount the upstream GT provider. */
+import { ReleaseHistory, BacklogHistory } from "./DailyHistory";
 import { Button } from "~/components/ui/button";
 import { useAwpStore } from "../store";
 import { contextKey } from "../storage/observation";
@@ -66,6 +67,10 @@ export function History() {
           value={reviews.length}
           detail="Краткое резюме и числа замечаний"
         />
+      </div>
+      <div className="mb-6 space-y-6">
+        <ReleaseHistory snapshots={state.dailySnapshots} />
+        <BacklogHistory snapshots={state.dailySnapshots} />
       </div>
       <div className="grid gap-6 xl:grid-cols-2">
         <Panel title="Изменения статусов" detail={String(events.length)}>

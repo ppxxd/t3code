@@ -6,7 +6,7 @@ import * as NodeCrypto from "node:crypto";
 import { expect, it } from "vite-plus/test";
 import { H2Projection } from "./h2Projection";
 import { FileAwpStorage } from "./fileStorage";
-import type { Observation, ReviewArtifact } from "@t3tools/contracts/awp";
+import type { Observation, ReviewArtifact, DailySnapshot } from "@t3tools/contracts/awp";
 
 const observation: Observation = {
   scope: "mock:команда\tSQL'",
@@ -172,4 +172,60 @@ it("initializes H2 before dev/preview access and awaits JVM and journal cleanup 
     if (previous === undefined) delete process.env.AWP_DATA_DIR;
     else process.env.AWP_DATA_DIR = previous;
   }
+});
+
+it("restores daily snapshots from JSONL into H2 with one row per UTC day and no duplicate totals", async () => {
+  await using env = await setup();
+  const first = env.open();
+  const daily: DailySnapshot = {
+    schemaVersion: 1,
+    scope: observation.scope,
+    source: "mock",
+    sensitivity: "internal",
+    date: "2026-11-30",
+    observedAt: observation.observedAt,
+    releases: [
+      {
+        releaseId: "release-1",
+        project: "APP",
+        name: "Релиз 1",
+        targetDate: null,
+        total: 1,
+        counts: { todo: 1, in_progress: 0, review: 0, done: 0, blocked: 0 },
+        blockers: 0,
+        unassigned: 0,
+      },
+    ],
+    backlog: {
+      coverage: "observed_todo",
+      observedIssueCount: 1,
+      total: 1,
+      unassigned: 0,
+      byPriority: { critical: 0, high: 1, medium: 0, low: 0 },
+    },
+  };
+  await first.capture(observation, daily);
+  await first.capture(observation, daily);
+  const later = {
+    ...daily,
+    observedAt: "2026-11-30T23:59:59.000Z",
+    backlog: { ...daily.backlog, unassigned: 1 },
+  };
+  await first.capture({ ...observation, observedAt: later.observedAt }, later);
+  const tomorrow = { ...daily, date: "2026-12-01", observedAt: "2026-12-01T00:00:00.000Z" };
+  await first.capture({ ...observation, observedAt: tomorrow.observedAt }, tomorrow);
+  await first.close();
+  const path = NodePath.join(env.directory, "journal.jsonl");
+  const bytes = await NodeFSP.readFile(path);
+  const second = env.open();
+  expect(await second.listDailySnapshots(observation.scope)).toEqual([later, tomorrow]);
+  expect(await second.listDailySnapshots("another")).toEqual([]);
+  expect(await NodeFSP.readFile(path)).toEqual(bytes);
+  await second.capture({ ...observation, observedAt: tomorrow.observedAt }, tomorrow);
+  expect(await second.listDailySnapshots(observation.scope)).toHaveLength(2);
+  const frames = (await NodeFSP.readFile(path, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(frames.filter((frame) => frame.entry.command?.type === "capture")).toHaveLength(3);
 });

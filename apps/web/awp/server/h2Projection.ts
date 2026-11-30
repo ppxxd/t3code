@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeUtil from "node:util";
 import * as Schema from "effect/Schema";
-import { AwpEvent, ReviewArtifact } from "@t3tools/contracts/awp";
+import { AwpEvent, ReviewArtifact, DailySnapshot } from "@t3tools/contracts/awp";
 
 export interface HistoryProjection {
   initialize(): Promise<void>;
@@ -14,12 +14,15 @@ export interface HistoryProjection {
     scope: string,
     events: readonly AwpEvent[],
     reviews: readonly ReviewArtifact[],
+    snapshots?: readonly DailySnapshot[],
   ): Promise<void>;
   listEvents(scope: string): Promise<readonly AwpEvent[]>;
   listReviews(scope: string): Promise<readonly ReviewArtifact[]>;
+  listDailySnapshots(scope: string): Promise<readonly DailySnapshot[]>;
   close(): Promise<void>;
 }
 const decodeEvents = Schema.decodeUnknownSync(Schema.Array(AwpEvent));
+const decodeDaily = Schema.decodeUnknownSync(Schema.Array(DailySnapshot));
 const decodeReviews = Schema.decodeUnknownSync(Schema.Array(ReviewArtifact));
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -105,7 +108,12 @@ export class H2Projection implements HistoryProjection {
       (value) => JSON.parse(Buffer.from(value, "base64").toString("utf8")) as unknown,
     );
   }
-  async sync(scope: string, events: readonly AwpEvent[], reviews: readonly ReviewArtifact[]) {
+  async sync(
+    scope: string,
+    events: readonly AwpEvent[],
+    reviews: readonly ReviewArtifact[],
+    snapshots: readonly DailySnapshot[] = [],
+  ) {
     await this.request([
       "sync",
       scope,
@@ -127,7 +135,17 @@ export class H2Projection implements HistoryProjection {
         review.sensitivity,
         JSON.stringify(review),
       ]),
+      String(snapshots.length),
+      ...snapshots.flatMap((snapshot) => [
+        snapshot.date,
+        snapshot.observedAt,
+        snapshot.sensitivity,
+        JSON.stringify(snapshot),
+      ]),
     ]);
+  }
+  async listDailySnapshots(scope: string) {
+    return decodeDaily(await this.request(["daily", scope]));
   }
   async listEvents(scope: string) {
     return decodeEvents(await this.request(["events", scope]));

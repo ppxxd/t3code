@@ -2,6 +2,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import {
   AwpEvent,
+  DailySnapshot,
   ReviewArtifact,
   StorageInfo,
   type AwpStorage,
@@ -12,6 +13,7 @@ import {
 import { AwpHttpClient } from "./localClient";
 const decodeInfo = Schema.decodeUnknownSync(StorageInfo);
 const decodeEvents = Schema.decodeUnknownSync(Schema.Array(AwpEvent));
+const decodeDaily = Schema.decodeUnknownSync(Schema.Array(DailySnapshot));
 const decodeReviews = Schema.decodeUnknownSync(Schema.Array(ReviewArtifact));
 
 export class HttpAwpStorage implements AwpStorage {
@@ -27,6 +29,14 @@ export class HttpAwpStorage implements AwpStorage {
       "/api/awp/storage",
       { method: "mutate", mutation: { requestId: SecureRandom.uuidV4Unsafe(), command } },
       signal,
+    );
+  }
+  capture(observation: Observation, snapshot: DailySnapshot, signal?: AbortSignal) {
+    return this.mutate({ type: "capture", observation, snapshot }, signal);
+  }
+  async listDailySnapshots(scope: string) {
+    return decodeDaily(
+      await this.localApi.call("/api/awp/storage", { method: "listDailySnapshots", scope }),
     );
   }
   observe(observation: Observation, signal?: AbortSignal) {

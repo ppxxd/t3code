@@ -256,3 +256,28 @@ it("restores history before provider reads and keeps newer durable reviews over 
   expect(store.getState().reviewHistory).toEqual([recent]);
   expect(await storage.listReviews(scope)).toEqual([recent]);
 });
+
+it("captures daily totals on successful Refresh, skips failed reads and reloads history independently of live data", async () => {
+  const storage = new MemoryAwpStorage();
+  let clock = now;
+  const store = createAwpStore({ storage, providerFactory: factory, now: () => clock });
+  await store.getState().refresh();
+  await store.getState().refresh();
+  expect(store.getState().dailySnapshots).toHaveLength(1);
+  const first = store.getState().dailySnapshots[0]!;
+  clock += 24 * 60 * 60_000;
+  await store.getState().refresh();
+  expect(store.getState().dailySnapshots.map((s) => s.date)).toEqual(["2026-11-29", "2026-11-30"]);
+  store.getState().saveSettings({ ...defaultSettings, mockFailure: true });
+  clock += 24 * 60 * 60_000;
+  await store.getState().refresh();
+  expect(await storage.listDailySnapshots(contextKey(defaultSettings))).toHaveLength(2);
+  const restored = createAwpStore({ storage, providerFactory: factory });
+  await restored.getState().initialize();
+  expect(restored.getState().snapshot).toBeNull();
+  expect(restored.getState().dailySnapshots[0]).toEqual(first);
+  restored.getState().saveSettings({ ...defaultSettings, jiraLogin: "another" });
+  expect(restored.getState().dailySnapshots).toEqual([]);
+  await restored.getState().loadHistory();
+  expect(restored.getState().dailySnapshots).toEqual([]);
+});

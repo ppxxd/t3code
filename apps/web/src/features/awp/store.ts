@@ -20,8 +20,9 @@ import {
 } from "./storage/browser";
 import { HttpAgentTransport } from "./rpc/agent";
 import { HttpAwpStorage } from "./rpc/storage";
-import type { AwpEvent, AwpStorage, ReviewArtifact } from "./storage/contracts";
+import type { AwpEvent, AwpStorage, ReviewArtifact, DailySnapshot } from "./storage/contracts";
 import { MemoryAwpStorage } from "./storage/memory";
+import { dailySnapshot } from "./storage/dailySnapshot";
 import { contextKey, observation } from "./storage/observation";
 import type { DataProvider } from "./providers/contracts";
 import { McpAgentProvider } from "./providers/mcp";
@@ -50,6 +51,7 @@ interface AwpState {
   storageReady: boolean;
   durable: boolean;
   events: readonly AwpEvent[];
+  dailySnapshots: readonly DailySnapshot[];
   historyLoading: boolean;
   historyError: string | null;
   reviewHistory: readonly ReviewArtifact[];
@@ -203,6 +205,7 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
       storageReady: false,
       durable: false,
       events: [],
+      dailySnapshots: [],
       historyLoading: false,
       historyError: null,
       receipts: initial.receipts
@@ -229,9 +232,10 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
             }
           }
           const scope = contextKey(get().settings);
-          const [reviews, events] = await Promise.all([
+          const [reviews, events, dailySnapshots] = await Promise.all([
             storage.listReviews(scope),
             storage.listEvents(scope),
+            storage.listDailySnapshots(scope),
           ]);
           const merged = new Map(
             get().reviewHistory.map((r) => [JSON.stringify([r.scope, r.id]), r]),
@@ -240,6 +244,8 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
             merged.set(JSON.stringify([review.scope, review.id]), review);
           set({
             storageReady: true,
+            dailySnapshots:
+              scope === contextKey(get().settings) ? dailySnapshots : get().dailySnapshots,
             events: scope === contextKey(get().settings) ? events : get().events,
             durable: info.durable,
             storageWarning,
@@ -263,13 +269,15 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         set({ historyLoading: true, historyError: null });
         try {
           await get().initialize();
-          const [events, reviews] = await Promise.all([
+          const [events, reviews, dailySnapshots] = await Promise.all([
             storage.listEvents(scope),
             storage.listReviews(scope),
+            storage.listDailySnapshots(scope),
           ]);
           if (token !== generation) return;
           set({
             events,
+            dailySnapshots,
             reviewHistory: [...get().reviewHistory.filter((r) => r.scope !== scope), ...reviews],
           });
         } catch (cause) {
@@ -308,15 +316,22 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
             updatedAt: new Date(now()).toISOString(),
           });
           if (token !== generation || signal.aborted) return;
-          await storage.observe(observation(settings, snapshot), signal);
-          const events = await storage.listEvents(contextKey(settings));
+          await storage.capture(
+            observation(settings, snapshot),
+            dailySnapshot(settings, snapshot),
+            signal,
+          );
+          const [events, dailySnapshots] = await Promise.all([
+            storage.listEvents(contextKey(settings)),
+            storage.listDailySnapshots(contextKey(settings)),
+          ]);
           if (token !== generation || signal.aborted) return;
           const expiresAt = now() + cacheTtlMs;
           const cache = [
             { key: contextKey(settings), snapshot, expiresAt },
             ...get().cache.filter((c) => c.key !== contextKey(settings)),
           ].slice(0, 4);
-          set({ snapshot, cache, expiresAt, stale: false, events });
+          set({ snapshot, cache, expiresAt, stale: false, events, dailySnapshots });
         } catch (cause) {
           if (token === generation && !signal.aborted) {
             pending?.abort();
@@ -339,6 +354,7 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         set({
           settings,
           events: [],
+          dailySnapshots: [],
           historyError: null,
           historyLoading: false,
           snapshot: cached?.snapshot ?? null,

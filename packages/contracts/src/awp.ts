@@ -72,6 +72,59 @@ export const Observation = Schema.Struct({
   pullRequests: Schema.Array(Schema.Struct({ entityId: Text, ...PrState.fields })),
 });
 export type Observation = typeof Observation.Type;
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export const StatusCounts = Schema.Struct({
+  todo: Count,
+  in_progress: Count,
+  review: Count,
+  done: Count,
+  blocked: Count,
+});
+const ReleaseDaily = Schema.Struct({
+  releaseId: Text,
+  project: Text,
+  name: Text,
+  targetDate: Schema.NullOr(CalendarDate),
+  total: Count,
+  counts: StatusCounts,
+  blockers: Count,
+  unassigned: Count,
+}).check(
+  Schema.makeFilter(
+    (value) =>
+      Object.values(value.counts).reduce((a, b) => a + b, 0) === value.total &&
+      value.blockers <= value.total &&
+      value.unassigned <= value.total,
+  ),
+);
+export const DailySnapshot = Schema.Struct({
+  ...common,
+  observedAt: UtcTimestamp,
+  date: CalendarDate,
+  releases: Schema.Array(ReleaseDaily),
+  backlog: Schema.Struct({
+    coverage: Schema.Literal("observed_todo"),
+    observedIssueCount: Count,
+    total: Count,
+    unassigned: Count,
+    byPriority: Schema.Struct({ critical: Count, high: Count, medium: Count, low: Count }),
+  }).check(
+    Schema.makeFilter(
+      (value) =>
+        Object.values(value.byPriority).reduce((a, b) => a + b, 0) === value.total &&
+        value.total <= value.observedIssueCount &&
+        value.unassigned <= value.total,
+    ),
+  ),
+}).check(
+  Schema.makeFilter(
+    (value) =>
+      value.date === value.observedAt.slice(0, 10) &&
+      new Set(value.releases.map((r) => JSON.stringify([r.project, r.releaseId]))).size ===
+        value.releases.length,
+  ),
+);
+export type DailySnapshot = typeof DailySnapshot.Type;
 export const StorageInfo = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   durable: Schema.Boolean,
@@ -82,6 +135,8 @@ export type StorageInfo = typeof StorageInfo.Type;
 export interface AwpStorage {
   initialize(): Promise<StorageInfo>;
   observe(observation: Observation, signal?: AbortSignal): Promise<void>;
+  capture(observation: Observation, snapshot: DailySnapshot, signal?: AbortSignal): Promise<void>;
+  listDailySnapshots(scope: string): Promise<readonly DailySnapshot[]>;
   appendEvents(events: readonly AwpEvent[], signal?: AbortSignal): Promise<void>;
   listEvents(scope: string): Promise<readonly AwpEvent[]>;
   saveReview(artifact: ReviewArtifact, signal?: AbortSignal): Promise<void>;
@@ -89,6 +144,11 @@ export interface AwpStorage {
 }
 
 export const StorageCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("capture"),
+    observation: Observation,
+    snapshot: DailySnapshot,
+  }),
   Schema.Struct({ type: Schema.Literal("observe"), observation: Observation }),
   Schema.Struct({ type: Schema.Literal("appendEvents"), events: Schema.Array(AwpEvent) }),
   Schema.Struct({ type: Schema.Literal("saveReview"), artifact: ReviewArtifact }),
@@ -102,6 +162,7 @@ export type StorageMutation = typeof StorageMutation.Type;
 export const StorageCall = Schema.Union([
   Schema.Struct({ method: Schema.Literal("initialize") }),
   Schema.Struct({ method: Schema.Literal("listEvents"), scope: Text }),
+  Schema.Struct({ method: Schema.Literal("listDailySnapshots"), scope: Text }),
   Schema.Struct({ method: Schema.Literal("listReviews"), scope: Text }),
   Schema.Struct({ method: Schema.Literal("mutate"), mutation: StorageMutation }),
 ]);

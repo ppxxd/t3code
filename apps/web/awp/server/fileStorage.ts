@@ -13,12 +13,13 @@ import {
   type AwpEvent,
   type Observation,
   type ReviewArtifact,
+  type DailySnapshot,
 } from "@t3tools/contracts/awp";
 
 import type { HistoryProjection } from "./h2Projection";
 
 const scopesOf = (command: StorageCommand): string[] =>
-  command.type === "observe"
+  command.type === "observe" || command.type === "capture"
     ? [command.observation.scope]
     : command.type === "saveReview"
       ? [command.artifact.scope]
@@ -48,6 +49,8 @@ const missing = (cause: unknown) =>
 
 async function apply(storage: MemoryAwpStorage, command: StorageCommand, signal?: AbortSignal) {
   switch (command.type) {
+    case "capture":
+      return storage.capture(command.observation, command.snapshot, signal);
     case "observe":
       return storage.observe(command.observation, signal);
     case "appendEvents":
@@ -252,9 +255,9 @@ export class FileAwpStorage implements AwpStorage {
       await apply(next, mutation.command, signal);
       let command: StorageCommand | null =
         next.revision === this.memory.revision ? null : mutation.command;
-      if (command?.type === "observe")
+      if (command?.type === "observe" || command?.type === "capture")
         command = {
-          type: "observe",
+          ...command,
           observation: this.memory.observationDelta(command.observation),
         };
       const entry = {
@@ -285,6 +288,19 @@ export class FileAwpStorage implements AwpStorage {
       }
     });
   }
+  capture(observation: Observation, snapshot: DailySnapshot, signal?: AbortSignal) {
+    return this.mutate(
+      { requestId: NodeCrypto.randomUUID(), command: { type: "capture", observation, snapshot } },
+      signal,
+    );
+  }
+  listDailySnapshots(scope: string) {
+    return this.serial(() =>
+      this.projection
+        ? this.projection.listDailySnapshots(scope)
+        : this.memory.listDailySnapshots(scope),
+    );
+  }
   observe(observation: Observation, signal?: AbortSignal) {
     return this.mutate(
       { requestId: NodeCrypto.randomUUID(), command: { type: "observe", observation } },
@@ -309,6 +325,7 @@ export class FileAwpStorage implements AwpStorage {
         scope,
         await memory.listEvents(scope),
         await memory.listReviews(scope),
+        await memory.listDailySnapshots(scope),
       );
   }
   listEvents(scope: string) {

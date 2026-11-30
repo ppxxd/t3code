@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Standalone AWP is Russian-only and does not mount the upstream GT provider. */
+import { ReleaseHistory } from "./DailyHistory";
 import { useState } from "react";
 import { Badge } from "~/components/ui/badge";
 import type { ReleaseSummary } from "../domain";
@@ -16,6 +17,7 @@ import {
 } from "../ui";
 
 export function Releases() {
+  const dailySnapshots = useAwpStore((s) => s.dailySnapshots);
   const releases = useAwpStore((s) => s.snapshot?.releases) ?? [];
   const [id, setId] = useState("");
   const selected = releases.find((r) => r.release.id === id) ?? releases[0];
@@ -44,10 +46,16 @@ export function Releases() {
           </EmptyState>
         </Panel>
       )}
+      {!selected && (
+        <div className="mt-6">
+          <ReleaseHistory snapshots={dailySnapshots} />
+        </div>
+      )}
     </>
   );
 }
 function ReleaseDetail({ release: r }: { release: ReleaseSummary }) {
+  const dailySnapshots = useAwpStore((s) => s.dailySnapshots);
   return (
     <div className="space-y-6">
       <section className="rounded-xl border border-border bg-card p-5">
@@ -81,6 +89,7 @@ function ReleaseDetail({ release: r }: { release: ReleaseSummary }) {
         <Metric label="Блокеры" value={r.blockers.length} detail="Мешают завершению релиза" />
         <Metric label="Без исполнителя" value={r.unassigned.length} detail="Требуется назначение" />
       </div>
+      <ReleaseHistory snapshots={dailySnapshots} release={r.release} />
       <div className="grid items-start gap-6 xl:grid-cols-2">
         <Panel title="Статусы">
           <div className="space-y-4 p-5">

@@ -22,11 +22,12 @@ public final class AwpProjection {
         String action = fields[0];
         String scope = fields[1];
         String scopeId = digest(scope);
-        if (action.equals("events") || action.equals("reviews")) {
-            String table = action.equals("events") ? "awp_event" : "awp_review_artifact";
+        if (action.equals("events") || action.equals("reviews") || action.equals("daily")) {
+            String table = action.equals("events") ? "awp_event" : action.equals("reviews") ? "awp_review_artifact" : "awp_daily_snapshot";
+            String order = action.equals("daily") ? "snapshot_date" : "projection_order";
             var result = new ArrayList<String>();
             try (var query = db.prepareStatement("SELECT payload_json FROM " + table
-                    + " WHERE scope_id = ? ORDER BY projection_order")) {
+                    + " WHERE scope_id = ? ORDER BY " + order)) {
                 query.setString(1, scopeId);
                 try (var rows = query.executeQuery()) {
                     while (rows.next()) result.add(rows.getString(1));
@@ -41,6 +42,7 @@ public final class AwpProjection {
             // Replace one validated scope snapshot atomically; the journal owns conflict checks.
             execute(db, "DELETE FROM awp_event WHERE scope_id = ?", scopeId);
             execute(db, "DELETE FROM awp_review_artifact WHERE scope_id = ?", scopeId);
+            execute(db, "DELETE FROM awp_daily_snapshot WHERE scope_id = ?", scopeId);
             int index = 2;
             int eventCount = Integer.parseInt(fields[index++]);
             for (int order = 0; order < eventCount; order++) {
@@ -59,6 +61,12 @@ public final class AwpProjection {
                 execute(db, "INSERT INTO awp_review_artifact(artifact_id,scope_id,schema_version,created_at,"
                         + "sensitivity,payload_json,projection_order) VALUES (?,?,1,?,?,?,?)",
                         digest(key), scopeId, OffsetDateTime.parse(created), sensitivity, payload, order);
+            }
+            int snapshotCount = Integer.parseInt(fields[index++]);
+            for (int i = 0; i < snapshotCount; i++) {
+                String date = fields[index++], observed = fields[index++], sensitivity = fields[index++], payload = fields[index++];
+                execute(db, "INSERT INTO awp_daily_snapshot(scope_id,snapshot_date,observed_at,sensitivity,payload_json) VALUES (?,?,?,?,?)",
+                        scopeId, java.time.LocalDate.parse(date), OffsetDateTime.parse(observed), sensitivity, payload);
             }
             if (index != fields.length) throw new IllegalArgumentException("Unexpected projection fields");
             db.commit();

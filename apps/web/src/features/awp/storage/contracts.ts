@@ -1,5 +1,6 @@
 export {
   AwpEvent,
+  DailySnapshot,
   Observation,
   ReviewArtifact,
   type AwpStorage,
