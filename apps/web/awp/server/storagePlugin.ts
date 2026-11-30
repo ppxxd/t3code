@@ -4,10 +4,16 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
+import { AgentReadCall, AgentReadMethod, ProviderError } from "@t3tools/contracts/awpData";
+import { GigacodeAgent } from "./gigacodeAgent";
 import { StorageCall } from "@t3tools/contracts/awp";
 import type { Plugin, ViteDevServer, PreviewServer } from "vite-plus";
 import { FileAwpStorage } from "./fileStorage";
 
+const isProviderError = Schema.is(ProviderError);
+const isAgentReadMethod = Schema.is(AgentReadMethod);
+const decodeMethod = Schema.decodeUnknownSync(Schema.Struct({ method: Schema.String }));
+const decodeAgentCall = Schema.decodeUnknownSync(AgentReadCall);
 const decodeCall = Schema.decodeUnknownSync(StorageCall);
 const loopback = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const hosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -31,7 +37,7 @@ function body(request: NodeHttp.IncomingMessage): Promise<string> {
     request.on("aborted", () => reject(new Error("AWP request aborted")));
   });
 }
-export function storageMiddleware(storage: FileAwpStorage) {
+export function storageMiddleware(storage: FileAwpStorage, agent?: GigacodeAgent) {
   const token = NodeCrypto.randomBytes(32).toString("hex");
   return (
     request: NodeHttp.IncomingMessage,
@@ -39,7 +45,12 @@ export function storageMiddleware(storage: FileAwpStorage) {
     next: () => void,
   ) => {
     const path = request.url?.split("?")[0];
-    if (path !== "/api/awp/session" && path !== "/api/awp/storage") return next();
+    if (
+      !["/api/awp/session", "/api/awp/storage", "/api/awp/agent", "/api/awp/agent-status"].includes(
+        path ?? "",
+      )
+    )
+      return next();
     const reply = (status: number, value: unknown) => {
       response.writeHead(status, {
         "content-type": "application/json; charset=utf-8",
@@ -82,8 +93,41 @@ export function storageMiddleware(storage: FileAwpStorage) {
     };
     response.once("close", cancel);
     void (async () => {
-      const input = decodeCall(JSON.parse(await body(request)) as unknown);
+      const raw: unknown = JSON.parse(await body(request));
       controller.signal.throwIfAborted();
+      if (path === "/api/awp/agent-status")
+        return agent
+          ? agent.status()
+          : {
+              schemaVersion: 1,
+              state: "not_configured",
+              version: null,
+              readOnly: true,
+              message: "GigaCode не настроен на сервере.",
+            };
+      if (path === "/api/awp/agent") {
+        if (!agent)
+          throw new ProviderError({
+            code: "CLI_NOT_CONFIGURED",
+            message: "GigaCode не настроен на сервере.",
+          });
+        if (!isAgentReadMethod(decodeMethod(raw).method))
+          throw new ProviderError({
+            code: "READ_ONLY",
+            message: "Транспорт GigaCode принимает только методы чтения Git/Jira.",
+          });
+        let call: AgentReadCall;
+        try {
+          call = decodeAgentCall(raw);
+        } catch {
+          throw new ProviderError({
+            code: "INVALID_RESPONSE",
+            message: "Проверьте настройки области Git/Jira для чтения.",
+          });
+        }
+        return agent.execute(call, controller.signal);
+      }
+      const input = decodeCall(raw);
       switch (input.method) {
         case "initialize":
           return storage.initialize();
@@ -103,10 +147,12 @@ export function storageMiddleware(storage: FileAwpStorage) {
         (cause: unknown) => {
           if (!response.destroyed)
             reply(503, {
-              error:
-                cause instanceof Error && cause.message.startsWith("AWP ")
+              code: isProviderError(cause) ? cause.code : undefined,
+              error: isProviderError(cause)
+                ? cause.message
+                : cause instanceof Error && cause.message.startsWith("AWP ")
                   ? cause.message
-                  : "AWP storage request failed",
+                  : "Не удалось выполнить запрос к локальному серверу AWP.",
             });
         },
       )
@@ -125,7 +171,11 @@ export function awpStoragePlugin(): Plugin {
   )
     throw new Error("AWP_DATA_DIR must be outside the repository");
   const storage = new FileAwpStorage(directory);
-  const middleware = storageMiddleware(storage);
+  const agent = new GigacodeAgent({
+    configPath: process.env.AWP_GIGACODE_CONFIG,
+    directory: NodePath.join(directory, "gigacode-runs"),
+  });
+  const middleware = storageMiddleware(storage, agent);
   function configure(server: ViteDevServer | PreviewServer) {
     server.middlewares.use(middleware);
     server.httpServer?.once("close", () => {

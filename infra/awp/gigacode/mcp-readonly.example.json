@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "git-readonly": {
+      "httpUrl": "https://git-mcp.example.invalid/mcp",
+      "includeTools": ["REPLACE_WITH_REVIEWED_GIT_READ_TOOL"]
+    },
+    "jira-readonly": {
+      "httpUrl": "https://jira-mcp.example.invalid/mcp",
+      "includeTools": ["REPLACE_WITH_REVIEWED_JIRA_READ_TOOL"]
+    }
+  }
+}

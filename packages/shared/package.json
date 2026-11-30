@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./awpAgentValidation": {
+      "types": "./src/awpAgentValidation.ts",
+      "import": "./src/awpAgentValidation.ts"
+    },
+    "./awpAgent": {
+      "types": "./src/awpAgent.ts",
+      "import": "./src/awpAgent.ts"
+    },
     "./awpMemoryStorage": {
       "types": "./src/awpMemoryStorage.ts",
       "import": "./src/awpMemoryStorage.ts"

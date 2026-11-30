@@ -263,7 +263,7 @@ export function IssueTable({
                     </span>
                   </td>
                   <td className="whitespace-nowrap px-5 py-3 text-muted-foreground">
-                    {issue.fixVersion}
+                    {issue.fixVersion ?? "Без версии"}
                   </td>
                 </>
               )}

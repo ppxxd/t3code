@@ -5,7 +5,7 @@ export const IssueStatus = Schema.Literals(["todo", "in_progress", "review", "do
 export const ProviderKind = Schema.Literals(["mock", "mcp"]);
 
 const Text = Schema.String.check(Schema.isMinLength(1));
-const UtcTimestamp = Schema.String.check(
+export const UtcTimestamp = Schema.String.check(
   Schema.makeFilter((value) => {
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return false;
     const parsed = DateTime.make(value);
@@ -14,6 +14,13 @@ const UtcTimestamp = Schema.String.check(
       DateTime.formatIso(parsed.value) ===
         (value.length === 20 ? value.replace("Z", ".000Z") : value)
     );
+  }),
+);
+export const CalendarDate = Schema.String.check(
+  Schema.makeFilter((value) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = DateTime.make(value + "T00:00:00Z");
+    return Option.isSome(parsed) && DateTime.formatIsoDateUtc(parsed.value) === value;
   }),
 );
 export const PrState = Schema.Struct({

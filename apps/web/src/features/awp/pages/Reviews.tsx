@@ -99,7 +99,8 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
     (r) => r.prId === pr.id && r.headSha === pr.headSha && r.source === state.settings.provider,
   );
   const busy = Boolean(state.operation || state.loading);
-  const disabled = busy || pr.state !== "open";
+  const readOnly = state.settings.provider === "mcp";
+  const disabled = busy || pr.state !== "open" || readOnly;
   async function sendComment() {
     if (await state.comment({ prId: pr.id, headSha: pr.headSha, body: body.trim(), inline })) {
       setBody("");
@@ -108,6 +109,15 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
   }
   return (
     <div className="min-w-0 space-y-5">
+      {readOnly && (
+        <p
+          role="status"
+          className="rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground"
+        >
+          Для MCP доступны просмотр PR и диффа. Запуск Code Review и отправка решений пока
+          недоступны.
+        </p>
+      )}
       <section className="rounded-xl border border-border bg-card p-5">
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <PullRequestGlyph.pullRequest className="size-4" />
@@ -311,8 +321,9 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
           </div>
         ) : (
           <EmptyState>
-            Запустите проверку, чтобы увидеть отчёт и замечания по строкам. Mock-результат не
-            является реальным ревью кода.
+            {readOnly
+              ? "Google Code Review пока недоступен для MCP. Сейчас можно изучить PR и дифф."
+              : "Запустите проверку, чтобы увидеть отчёт и замечания по строкам. Mock-результат не является реальным ревью кода."}
           </EmptyState>
         )}
       </Panel>
@@ -321,7 +332,7 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
           <p className="mb-3 text-sm text-muted-foreground">
             {state.settings.provider === "mock"
               ? "Действия сохраняются локально. PR во внешнем Git-хостинге не изменяется."
-              : "Действия выполняются выбранным провайдером."}
+              : "Публикация решений и комментариев для MCP пока недоступна."}
           </p>
           {pr.state !== "open" && (
             <p className="mb-3 text-sm text-warning-foreground">

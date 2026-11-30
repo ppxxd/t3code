@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "executable": "/absolute/path/to/gigacode",
+  "mcpConfigPath": "/absolute/private/path/mcp-readonly.json",
+  "readOnlyCredentials": true,
+  "gitServers": ["git-readonly"],
+  "jiraServers": ["jira-readonly"]
+}

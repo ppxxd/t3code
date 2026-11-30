@@ -106,7 +106,7 @@ export function Dashboard() {
           value={nextRelease ? `${nextRelease.progress}%` : "–"}
           detail={
             nextRelease
-              ? `Готово ${nextRelease.counts.done} из ${nextRelease.total} задач · ${nextRelease.release.targetDate}`
+              ? `Готово ${nextRelease.counts.done} из ${nextRelease.total} задач · ${nextRelease.release.targetDate ?? "Дата не задана"}`
               : "Обновите данные"
           }
           icon={<Package className="size-4" />}

@@ -1,4 +1,3 @@
-import * as Schema from "effect/Schema";
 import type {
   ActionReceipt,
   CommentInput,
@@ -33,16 +32,8 @@ export interface DataProvider {
 export interface CodeReviewTool {
   run(pr: PullRequest, options?: RequestOptions): Promise<ReviewReport>;
 }
-export class ProviderError extends Schema.TaggedError<ProviderError>()("AwpProviderError", {
-  code: Schema.Literals([
-    "NOT_CONFIGURED",
-    "MOCK_FAILURE",
-    "INVALID_RESPONSE",
-    "STALE_HEAD",
-    "INVALID_ACTION",
-  ]),
-  message: Schema.String,
-}) {}
+export { ProviderError } from "@t3tools/contracts/awpData";
+import { ProviderError } from "@t3tools/contracts/awpData";
 export function validateReviewTarget(pr: PullRequest, headSha: string) {
   if (pr.headSha !== headSha)
     throw new ProviderError({

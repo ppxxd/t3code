@@ -65,6 +65,7 @@ describe("AWP mapping", () => {
     const data = createFixtures(defaultSettings, now);
     expect(overdue(data.issues[0]!, now)).toBe(true);
     expect(overdue(data.issues[1]!, now)).toBe(false);
+    expect(overdue({ ...data.issues[0]!, dueDate: null }, now)).toBe(false);
     expect(needsReview(data.pullRequests[2]!, now)).toBe(true);
     expect(needsReview(data.pullRequests[3]!, now)).toBe(false);
     expect(needsReview(data.pullRequests[7]!, now)).toBe(false);

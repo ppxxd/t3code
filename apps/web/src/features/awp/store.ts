@@ -18,6 +18,7 @@ import {
   type BrowserData,
   type SettingsRepository,
 } from "./storage/browser";
+import { HttpAgentTransport } from "./rpc/agent";
 import { HttpAwpStorage } from "./rpc/storage";
 import type { AwpEvent, AwpStorage, ReviewArtifact } from "./storage/contracts";
 import { MemoryAwpStorage } from "./storage/memory";
@@ -75,7 +76,9 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
     now = Date.now,
     cacheTtlMs = 5 * 60_000,
     providerFactory: factory = (s, receipts) =>
-      s.provider === "mock" ? new MockProvider(s, receipts) : new McpAgentProvider(s),
+      s.provider === "mock"
+        ? new MockProvider(s, receipts)
+        : new McpAgentProvider(s, new HttpAgentTransport()),
   } = options;
   if (!Number.isFinite(cacheTtlMs) || cacheTtlMs <= 0) throw new Error("Invalid cache TTL");
   let initial: BrowserData = {

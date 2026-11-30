@@ -7,6 +7,10 @@
   ],
   "type": "module",
   "exports": {
+    "./awpData": {
+      "types": "./src/awpData.ts",
+      "import": "./src/awpData.ts"
+    },
     "./awp": {
       "types": "./src/awp.ts",
       "import": "./src/awp.ts"

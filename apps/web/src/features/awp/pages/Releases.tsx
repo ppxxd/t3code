@@ -62,7 +62,10 @@ function ReleaseDetail({ release: r }: { release: ReleaseSummary }) {
             <p className="mt-2 text-sm text-muted-foreground">{r.release.description}</p>
           </div>
           <div className="text-right text-sm text-muted-foreground">
-            Целевая дата<p className="mt-1 font-medium text-foreground">{r.release.targetDate}</p>
+            Целевая дата
+            <p className="mt-1 font-medium text-foreground">
+              {r.release.targetDate ?? "Не задана"}
+            </p>
           </div>
         </div>
         <div className="my-4 flex justify-between text-sm">

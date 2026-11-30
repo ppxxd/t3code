@@ -39,7 +39,9 @@ export const isMyPR = (pr: PullRequest, login: string) =>
 export const ageDays = (date: string, now = Date.now()) =>
   Math.max(0, Math.floor((now - Date.parse(date)) / 86_400_000));
 export const overdue = (issue: JiraIssue, now = Date.now()) =>
-  issue.status !== "done" && issue.dueDate < new Date(now).toISOString().slice(0, 10);
+  issue.status !== "done" &&
+  issue.dueDate !== null &&
+  issue.dueDate < new Date(now).toISOString().slice(0, 10);
 export const needsReview = (pr: PullRequest, now = Date.now()) =>
   pr.state === "open" &&
   pr.reviewState === "pending" &&
@@ -57,7 +59,8 @@ export function scopeData(
     issues: issues.filter(
       (issue) =>
         settings.jiraProjects.includes(issue.project) &&
-        (settings.jiraBoards.length === 0 || settings.jiraBoards.includes(issue.board)),
+        (settings.jiraBoards.length === 0 ||
+          (issue.board !== null && settings.jiraBoards.includes(issue.board))),
     ),
   };
 }
@@ -128,6 +131,6 @@ export function mapRelease(
     byPerson: group(
       (i) => team.find((p) => p.jiraLogin === i.assignee)?.name ?? i.assignee ?? "Без исполнителя",
     ),
-    byComponent: group((i) => i.component),
+    byComponent: group((i) => i.component ?? "Без компонента"),
   };
 }

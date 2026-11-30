@@ -8,6 +8,8 @@ import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { HttpsUrl, Settings as SettingsSchema, type Settings as SettingsType } from "../domain";
 import { repositoryKey } from "../mapping";
+import type { AgentStatus } from "@t3tools/contracts/awpData";
+import { HttpAgentTransport } from "../rpc/agent";
 import { useAwpStore } from "../store";
 import { EmptyState, PageTitle, Panel, SelectControl } from "../ui";
 
@@ -28,6 +30,23 @@ export function Settings() {
 function SettingsForm({ initial }: { initial: SettingsType }) {
   const saveSettings = useAwpStore((s) => s.saveSettings);
   const [draft, setDraft] = useState(initial);
+  const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+  async function checkAgent() {
+    setChecking(true);
+    try {
+      setAgentStatus(await new HttpAgentTransport().status());
+    } catch {
+      setAgentStatus({
+        schemaVersion: 1,
+        state: "unavailable",
+        version: null,
+        readOnly: true,
+        message: "Не удалось проверить настройку GigaCode. Проверьте локальный сервер AWP.",
+      });
+    }
+    setChecking(false);
+  }
   const [repository, setRepository] = useState("");
   const [projects, setProjects] = useState(initial.jiraProjects.join(", "));
   const [boards, setBoards] = useState(initial.jiraBoards.join(", "));
@@ -89,7 +108,7 @@ function SettingsForm({ initial }: { initial: SettingsType }) {
     <>
       <PageTitle
         title="Settings"
-        subtitle="Область наблюдения, команда и источник данных. Всё хранится в этом браузере."
+        subtitle="Область наблюдения, команда и источник данных. Настройки сохраняются в текущем браузере."
         action={
           <div className="flex items-center gap-3">
             {dirty && (
@@ -123,16 +142,32 @@ function SettingsForm({ initial }: { initial: SettingsType }) {
                 }
                 options={[
                   { value: "mock", label: "Mock · локальные данные" },
-                  { value: "mcp", label: "MCP · скоро" },
+                  { value: "mcp", label: "MCP · GigaCode, чтение" },
                 ]}
               />
             </div>
             <div className="text-sm leading-relaxed text-muted-foreground">
               {draft.provider === "mock"
                 ? "Демонстрационный набор: 24 PR, 42 задачи, 6 участников, 3 релиза. Настройки ограничивают область данных; неизвестные репозитории и проекты дают пустой результат."
-                : "MCP ещё не подключён. После сохранения Refresh покажет понятную ошибку. TODO: серверный транспорт корпоративного CLI и Google Code Review; контракт описан в docs/AWP.md."}
+                : "Refresh читает Git и Jira через GigaCode на сервере. Изменения в этих системах и Google Code Review пока недоступны."}
             </div>
           </div>
+          {draft.provider === "mcp" && (
+            <div className="space-y-3 border-t border-border p-5">
+              <Button variant="outline" disabled={checking} onClick={() => void checkAgent()}>
+                {checking ? "Проверка…" : "Проверить настройку GigaCode"}
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Проверка не запускает модель или MCP. Доступ к данным проверяется при Refresh.
+              </p>
+              {agentStatus && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {agentStatus.message}
+                  {agentStatus.version ? ` Версия ${agentStatus.version}.` : ""}
+                </p>
+              )}
+            </div>
+          )}
           <div className="flex items-start gap-3 border-t border-border p-5">
             <Checkbox
               id="mock-failure"
