@@ -114,8 +114,8 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
           role="status"
           className="rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground"
         >
-          Для MCP доступны просмотр PR и диффа. Запуск Code Review и отправка решений пока
-          недоступны.
+          Для MCP доступны просмотр PR, диффа и серверный Google Review. Публикация решений и
+          комментариев пока недоступна.
         </p>
       )}
       <section className="rounded-xl border border-border bg-card p-5">
@@ -174,7 +174,9 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
         {file ? (
           <div className="overflow-x-auto py-3" role="tabpanel" aria-label={file.path}>
             <p className="mb-3 px-5 text-xs text-muted-foreground">
-              Сокращённый мок-дифф. Нажмите «+» у строки новой версии для inline-комментария.
+              {readOnly
+                ? "Дифф из источника. Google Review отдельно проверяет версию PR перед отчётом."
+                : "Сокращённый мок-дифф. Нажмите «+» у строки новой версии для inline-комментария."}
             </p>
             <table className="w-full font-mono text-xs">
               <tbody>
@@ -226,14 +228,21 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
       <Panel
         title="Code Review"
         action={
-          <Button onClick={() => void state.runReview(pr)} disabled={disabled}>
-            <Play />
-            {state.operation === "Code Review"
-              ? "Проверяем…"
-              : report
-                ? "Повторить Code Review"
-                : "Запустить Code Review"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {state.operation === "Code Review" && (
+              <Button variant="outline" onClick={state.cancelReview}>
+                Отменить проверку
+              </Button>
+            )}
+            <Button onClick={() => void state.runReview(pr)} disabled={busy || pr.state !== "open"}>
+              <Play />
+              {state.operation === "Code Review"
+                ? "Проверяем…"
+                : report
+                  ? "Повторить Code Review"
+                  : "Запустить Code Review"}
+            </Button>
+          </div>
         }
       >
         {report ? (
@@ -243,8 +252,34 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
               <Badge variant="info">
                 {report.source === "mock" ? "Демонстрационный отчёт" : "Google Code Review"}
               </Badge>
+              {report.reportId && (
+                <ExternalLink href={`/api/awp/reports/${report.reportId}`}>
+                  Полный HTML-отчёт
+                </ExternalLink>
+              )}
               <span>{new Date(report.generatedAt).toLocaleString("ru-RU")}</span>
             </div>
+            {report.complete === false && (
+              <p role="alert" className="text-sm text-warning-foreground">
+                Проверка неполная. Отсутствие замечаний не подтверждает готовность PR.
+              </p>
+            )}
+            {report.limitations && report.limitations.length > 0 && (
+              <ul className="list-inside list-disc text-sm text-muted-foreground">
+                {report.limitations.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            )}
+            {report.notes && report.notes.length > 0 && (
+              <Panel title="Общие замечания">
+                <ul className="space-y-3 p-5 text-sm">
+                  {report.notes.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </Panel>
+            )}
             <dl className="grid gap-4 text-sm">
               {[
                 ["Что делается", report.what],
@@ -266,7 +301,9 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
                   ))}
                 </ul>
               ) : (
-                <p className="text-sm text-muted-foreground">В мок-отчёте блокеров нет.</p>
+                <p className="text-sm text-muted-foreground">
+                  Блокеров не выявлено в пределах проверки.
+                </p>
               )}
             </div>
             <div className="space-y-3">
@@ -322,7 +359,7 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
         ) : (
           <EmptyState>
             {readOnly
-              ? "Google Code Review пока недоступен для MCP. Сейчас можно изучить PR и дифф."
+              ? "Запустите Google Review для текущего HEAD. Нужна серверная настройка workflow и MCP чтения; результат не публикуется в PR."
               : "Запустите проверку, чтобы увидеть отчёт и замечания по строкам. Mock-результат не является реальным ревью кода."}
           </EmptyState>
         )}

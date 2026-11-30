@@ -14,7 +14,8 @@
     "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../vite.config.ts --dir .",
-    "awp-history": "node awp-history/run.mjs"
+    "awp-history": "node awp-history/run.mjs",
+    "awp-review": "node awp-review/run.mjs"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",

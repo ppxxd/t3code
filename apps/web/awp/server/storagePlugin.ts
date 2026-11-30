@@ -6,6 +6,9 @@ import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
 import { AgentReadCall, AgentReadMethod, ProviderError } from "@t3tools/contracts/awpData";
 import { GigacodeAgent } from "./gigacodeAgent";
+import { ReviewCall } from "@t3tools/contracts/awpData";
+import { GoogleReview } from "./googleReview";
+import { ReviewReports } from "./reviewReports";
 import { StorageCall } from "@t3tools/contracts/awp";
 import type { Plugin, ViteDevServer, PreviewServer } from "vite-plus";
 import { FileAwpStorage } from "./fileStorage";
@@ -15,6 +18,7 @@ const isProviderError = Schema.is(ProviderError);
 const isAgentReadMethod = Schema.is(AgentReadMethod);
 const decodeMethod = Schema.decodeUnknownSync(Schema.Struct({ method: Schema.String }));
 const decodeAgentCall = Schema.decodeUnknownSync(AgentReadCall);
+const decodeReviewCall = Schema.decodeUnknownSync(ReviewCall);
 const decodeCall = Schema.decodeUnknownSync(StorageCall);
 const loopback = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const hosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -43,7 +47,11 @@ function body(request: NodeHttp.IncomingMessage, limit = MAX_BODY): Promise<stri
     request.on("aborted", () => reject(new Error("AWP request aborted")));
   });
 }
-export function storageMiddleware(storage: FileAwpStorage, agent?: GigacodeAgent) {
+export function storageMiddleware(
+  storage: FileAwpStorage,
+  agent?: GigacodeAgent,
+  review?: GoogleReview,
+) {
   const token = NodeCrypto.randomBytes(32).toString("hex");
   return (
     request: NodeHttp.IncomingMessage,
@@ -51,10 +59,18 @@ export function storageMiddleware(storage: FileAwpStorage, agent?: GigacodeAgent
     next: () => void,
   ) => {
     const path = request.url?.split("?")[0];
+    const reportId = path?.startsWith("/api/awp/reports/")
+      ? path.slice("/api/awp/reports/".length)
+      : null;
     if (
-      !["/api/awp/session", "/api/awp/storage", "/api/awp/agent", "/api/awp/agent-status"].includes(
-        path ?? "",
-      )
+      ![
+        "/api/awp/session",
+        "/api/awp/storage",
+        "/api/awp/agent",
+        "/api/awp/agent-status",
+        "/api/awp/review",
+      ].includes(path ?? "") &&
+      reportId === null
     )
       return next();
     const reply = (status: number, value: unknown) => {
@@ -81,9 +97,38 @@ export function storageMiddleware(storage: FileAwpStorage, agent?: GigacodeAgent
     ) {
       return reply(403, { error: "AWP storage is available only to the local same-origin client" });
     }
+    if (reportId !== null) {
+      if (
+        request.method !== "GET" ||
+        !request.headers.cookie
+          ?.split(";")
+          .some((part) => part.trim() === `awp_report_session=${token}`)
+      )
+        return reply(401, { error: "AWP report session expired" });
+      if (!review) return reply(404, { error: "AWP report unavailable" });
+      void review.reports.read(reportId).then(
+        (html) => {
+          response.writeHead(200, {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+            "referrer-policy": "no-referrer",
+            "content-security-policy":
+              "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox",
+          });
+          response.end(html);
+        },
+        () => reply(404, { error: "AWP report unavailable" }),
+      );
+      return;
+    }
     if (path === "/api/awp/session") {
       if (request.method !== "GET" || request.headers["x-awp-client"] !== "1")
         return reply(403, { error: "Invalid AWP session request" });
+      response.setHeader(
+        "set-cookie",
+        `awp_report_session=${token}; HttpOnly; SameSite=Strict; Path=/api/awp/reports`,
+      );
       return reply(200, { token });
     }
     if (
@@ -103,6 +148,15 @@ export function storageMiddleware(storage: FileAwpStorage, agent?: GigacodeAgent
         await body(request, path === "/api/awp/storage" ? 16 * MAX_BODY : MAX_BODY),
       );
       controller.signal.throwIfAborted();
+      if (path === "/api/awp/review") {
+        if (!review)
+          throw new ProviderError({
+            code: "NOT_CONFIGURED",
+            message: "Google Review не настроен на сервере.",
+          });
+        const call = decodeReviewCall(raw);
+        return review.run(call.context, call.input, controller.signal);
+      }
       if (path === "/api/awp/agent-status")
         return agent
           ? agent.status()
@@ -187,7 +241,12 @@ export function awpStoragePlugin(): Plugin {
     configPath: process.env.AWP_GIGACODE_CONFIG,
     directory: NodePath.join(directory, "gigacode-runs"),
   });
-  const middleware = storageMiddleware(storage, agent);
+  const review = new GoogleReview(
+    agent,
+    storage,
+    new ReviewReports(NodePath.join(directory, "reports")),
+  );
+  const middleware = storageMiddleware(storage, agent, review);
   let enabled = true;
   async function configure(server: ViteDevServer | PreviewServer) {
     if (!enabled) return;

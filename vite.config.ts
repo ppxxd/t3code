@@ -179,6 +179,8 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: [
+      // Keep the bundled workflow byte-identical to its separately tested canonical source.
+      "infra/awp/google-review/pr-review.js",
       ".repos/**",
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
@@ -214,6 +216,7 @@ export default defineConfig({
   },
   lint: {
     ignorePatterns: [
+      "infra/awp/google-review/pr-review.js",
       ".repos",
       ".repos/**",
       "infra/task-cache/vendor/**",

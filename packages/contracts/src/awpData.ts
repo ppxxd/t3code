@@ -131,28 +131,7 @@ export const ReleaseSummary = Schema.Struct({
   ),
 });
 export type ReleaseSummary = typeof ReleaseSummary.Type;
-export const ReviewFinding = Schema.Struct({
-  id: Text,
-  severity: Schema.Literals(["blocker", "warning", "suggestion"]),
-  file: Text,
-  line: Line,
-  title: Text,
-  body: Text,
-  suggestion: Text,
-});
-export type ReviewFinding = typeof ReviewFinding.Type;
-export const ReviewReport = Schema.Struct({
-  prId: Text,
-  headSha: Text,
-  generatedAt: Timestamp,
-  source: Schema.Literals(["mock", "google"]),
-  what: Text,
-  why: Text,
-  how: Text,
-  blockers: Schema.Array(Text),
-  findings: Schema.Array(ReviewFinding),
-});
-export type ReviewReport = typeof ReviewReport.Type;
+export { ReviewFinding, ReviewReport } from "./awp.ts";
 export const ReviewDecision = Schema.Literals(["approve", "request_changes"]);
 export type ReviewDecision = typeof ReviewDecision.Type;
 export const CommentInput = Schema.Struct({
@@ -228,6 +207,21 @@ export const SourceTransition = Schema.Union([
   }),
 ]);
 export type SourceTransition = typeof SourceTransition.Type;
+export const ReviewInput = Schema.Struct({
+  prId: Text,
+  repositoryUrl: HttpsUrl,
+  number: Line,
+  headSha: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40,64}$/i)),
+});
+export type ReviewInput = typeof ReviewInput.Type;
+export const ReviewCall = Schema.Struct({ context: Settings, input: ReviewInput });
+export const ReviewTarget = Schema.Struct({
+  pr: PullRequest,
+  completeDiff: Schema.Boolean,
+  baseSha: Text,
+  diffBaseSha: Text,
+});
+export type ReviewTarget = typeof ReviewTarget.Type;
 export const HistoryPageInput = Schema.Struct({ range: HistoryRange, cursor: Schema.NullOr(Text) });
 export type HistoryPageInput = typeof HistoryPageInput.Type;
 export const HistoryPage = Schema.Struct({
@@ -239,6 +233,7 @@ export const HistoryPage = Schema.Struct({
 });
 export type HistoryPage = typeof HistoryPage.Type;
 export const AgentReadMethod = Schema.Literals([
+  "getReviewTarget",
   "getHistory",
   "getPullRequests",
   "getMyJiraIssues",
@@ -255,6 +250,11 @@ export const AgentReadCall = Schema.Union([
       "getReleaseSummary",
     ]),
     context: Settings,
+  }),
+  Schema.Struct({
+    method: Schema.Literal("getReviewTarget"),
+    context: Settings,
+    input: ReviewInput,
   }),
   Schema.Struct({
     method: Schema.Literal("getHistory"),

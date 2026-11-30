@@ -1,4 +1,10 @@
-import { ProviderError, type CommentInput, type Settings, type HistoryPageInput } from "../domain";
+import {
+  ProviderError,
+  type CommentInput,
+  type Settings,
+  type HistoryPageInput,
+  type PullRequest,
+} from "../domain";
 import {
   buildAgentRequest,
   parseAgentResponse,
@@ -14,11 +20,18 @@ export {
   type AgentRequest,
   type AgentTransport,
 } from "@t3tools/shared/awpAgent";
-import type { DataProvider, DecisionInput, RequestOptions, ReviewInput } from "./contracts";
+import type {
+  DataProvider,
+  DecisionInput,
+  RequestOptions,
+  ReviewInput,
+  CodeReviewTool,
+} from "./contracts";
 export class McpAgentProvider implements DataProvider {
   constructor(
     private readonly settings: Settings,
     private readonly transport?: AgentTransport,
+    private readonly reviewTool?: CodeReviewTool,
   ) {}
   private async call<K extends AgentMethod>(
     method: K,
@@ -54,8 +67,13 @@ export class McpAgentProvider implements DataProvider {
   getReleaseSummary(options?: RequestOptions) {
     return this.call("getReleaseSummary", null, options);
   }
-  async runCodeReview(input: ReviewInput, options?: RequestOptions) {
-    const report = await this.call("runCodeReview", input, options);
+  async runCodeReview(input: ReviewInput & { readonly pr: PullRequest }, options?: RequestOptions) {
+    if (!this.reviewTool)
+      throw new ProviderError({
+        code: "NOT_CONFIGURED",
+        message: "Серверный Google Review не настроен.",
+      });
+    const report = await this.reviewTool.run(input.pr, options);
     if (report.prId !== input.prId || report.headSha !== input.headSha)
       throw new ProviderError({
         code: "STALE_HEAD",

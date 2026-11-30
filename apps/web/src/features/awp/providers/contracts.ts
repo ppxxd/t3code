@@ -28,7 +28,10 @@ export interface DataProvider {
   getMyJiraIssues(options?: RequestOptions): Promise<readonly JiraIssue[]>;
   getTeamActivity(options?: RequestOptions): Promise<readonly TeamActivity[]>;
   getReleaseSummary(options?: RequestOptions): Promise<readonly ReleaseSummary[]>;
-  runCodeReview(input: ReviewInput, options?: RequestOptions): Promise<ReviewReport>;
+  runCodeReview(
+    input: ReviewInput & { readonly pr: PullRequest },
+    options?: RequestOptions,
+  ): Promise<ReviewReport>;
   approvePR(input: DecisionInput, options?: RequestOptions): Promise<ActionReceipt>;
   commentOnPR(input: CommentInput, options?: RequestOptions): Promise<ActionReceipt>;
 }

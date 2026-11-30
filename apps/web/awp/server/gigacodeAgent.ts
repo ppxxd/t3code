@@ -7,8 +7,9 @@ import {
   ProviderError,
   type AgentReadCall,
   type AgentStatus,
+  type Settings,
 } from "@t3tools/contracts/awpData";
-import { buildAgentRequest, parseAgentResponse } from "@t3tools/shared/awpAgent";
+import { buildAgentRequest, parseAgentResponse, type AgentRequest } from "@t3tools/shared/awpAgent";
 import { validateAgentRead } from "@t3tools/shared/awpAgentValidation";
 import { runGigacodeProcess, type ProcessInput } from "./gigacodeProcess";
 
@@ -222,6 +223,70 @@ export class GigacodeAgent {
         code: "INVALID_RESPONSE",
         message: "Для серверного чтения выберите провайдер MCP.",
       });
+    const selected: ("git" | "jira")[] =
+      input.method === "getPullRequests" || input.method === "getReviewTarget"
+        ? ["git"]
+        : input.method === "getTeamActivity" || input.method === "getHistory"
+          ? ["git", "jira"]
+          : ["jira"];
+    const teamRead = input.method === "getTeamActivity" && input.context.team.length > 0;
+    const evidence: ("git" | "jira")[] = [];
+    if (
+      (input.method === "getPullRequests" ||
+        input.method === "getReviewTarget" ||
+        input.method === "getHistory" ||
+        teamRead) &&
+      input.context.repositories.length > 0
+    )
+      evidence.push("git");
+    if (
+      (input.method === "getMyJiraIssues" ||
+        input.method === "getReleaseSummary" ||
+        input.method === "getHistory" ||
+        teamRead) &&
+      input.context.jiraProjects.length > 0
+    )
+      evidence.push("jira");
+    const request = buildAgentRequest(
+      input.method,
+      input.context,
+      input.method === "getHistory" || input.method === "getReviewTarget" ? input.input : null,
+    );
+    const raw = await this.invoke(request, selected, evidence, signal);
+    const data = parseAgentResponse(input.method, raw);
+    validateAgentRead(
+      input.method,
+      input.context,
+      data,
+      input.method === "getHistory" || input.method === "getReviewTarget" ? input.input : undefined,
+    );
+    return { schemaVersion: 1, method: input.method, data };
+  }
+  readWorkflow(
+    context: Settings,
+    prompt: string,
+    schema: Record<string, unknown>,
+    tools: readonly string[] | undefined,
+    signal?: AbortSignal,
+    stepId?: string,
+  ) {
+    const request: AgentRequest = {
+      schemaVersion: 1,
+      method: "runCodeReview",
+      context,
+      input: { stepId },
+      prompt,
+      responseSchema: { schema, definitions: {} } as AgentRequest["responseSchema"],
+    };
+    return this.invoke(request, ["git"], tools ? ["git"] : [], signal, { tools });
+  }
+  private async invoke(
+    request: AgentRequest,
+    selected: readonly ("git" | "jira")[],
+    evidence: readonly ("git" | "jira")[],
+    signal?: AbortSignal,
+    step?: { tools: readonly string[] | undefined },
+  ) {
     const release = await this.acquire(signal);
     let temporary: string | undefined;
     try {
@@ -229,26 +294,31 @@ export class GigacodeAgent {
       const config = await this.config();
       await NodeFSP.mkdir(this.options.directory, { recursive: true, mode: 0o700 });
       await this.version(config.executable, signal);
-      const names =
-        input.method === "getPullRequests"
-          ? config.gitServers
-          : input.method === "getTeamActivity" || input.method === "getHistory"
-            ? [...config.gitServers, ...config.jiraServers]
-            : config.jiraServers;
+      const names = selected.flatMap((kind) =>
+        kind === "git" ? config.gitServers : config.jiraServers,
+      );
       const mcpServers = Object.fromEntries(
         [...new Set(names)].map((name) => [name, config.mcpServers[name]]),
       );
-      const allowed = Object.entries(mcpServers).flatMap(([name, server]) =>
+      let allowed = Object.entries(mcpServers).flatMap(([name, server]) =>
         decodeServer(server).includeTools.map((tool) => `mcp__${name}__${tool}`),
       );
+      if (step) {
+        const requested = step.tools ?? ["tool_search"];
+        if (
+          requested.some(
+            (tool) => !allowed.includes(tool) && !["tool_search", "tool_call"].includes(tool),
+          )
+        )
+          throw new ProviderError({
+            code: "READ_ONLY",
+            message: "Workflow запросил неразрешённый инструмент.",
+          });
+        allowed = [...requested];
+      }
       temporary = await NodeFSP.mkdtemp(NodePath.join(this.options.directory, "read-"));
       const mcpPath = NodePath.join(temporary, "mcp.json");
       const schemaPath = NodePath.join(temporary, "schema.json");
-      const request = buildAgentRequest(
-        input.method,
-        input.context,
-        input.method === "getHistory" ? input.input : null,
-      );
       const schema = {
         ...request.responseSchema.schema,
         $defs: request.responseSchema.definitions,
@@ -289,22 +359,9 @@ export class GigacodeAgent {
       let raw: unknown;
       try {
         const messages = decodeMessages(JSON.parse(stdout) as unknown);
-        const groups: string[][] = [];
-        const historyRead = input.method === "getHistory";
-        const teamRead = input.method === "getTeamActivity" && input.context.team.length > 0;
-        if (
-          (input.method === "getPullRequests" || teamRead || historyRead) &&
-          input.context.repositories.length > 0
-        )
-          groups.push([...config.gitServers]);
-        if (
-          (input.method === "getMyJiraIssues" ||
-            input.method === "getReleaseSummary" ||
-            teamRead ||
-            historyRead) &&
-          input.context.jiraProjects.length > 0
-        )
-          groups.push([...config.jiraServers]);
+        const groups = evidence.map((kind) => [
+          ...(kind === "git" ? config.gitServers : config.jiraServers),
+        ]);
         requireMcpEvidence(messages, groups);
         const result = decodeResult(messages.at(-1));
         if (result.permission_denials.length > 0) throw new Error("Permission denied");
@@ -315,14 +372,7 @@ export class GigacodeAgent {
           message: "GigaCode не вернул подтверждённый структурированный результат чтения.",
         });
       }
-      const data = parseAgentResponse(input.method, raw);
-      validateAgentRead(
-        input.method,
-        input.context,
-        data,
-        input.method === "getHistory" ? input.input : undefined,
-      );
-      return { schemaVersion: 1, method: input.method, data };
+      return raw;
     } finally {
       try {
         if (temporary) await NodeFSP.rm(temporary, { recursive: true, force: true });

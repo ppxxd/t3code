@@ -54,6 +54,34 @@ export const AwpEvent = Schema.Union([
   Schema.Struct({ ...event, type: Schema.Literal("pr_state_changed"), from: PrState, to: PrState }),
 ]);
 export type AwpEvent = typeof AwpEvent.Type;
+export const ReviewFinding = Schema.Struct({
+  id: Text,
+  severity: Schema.Literals(["blocker", "warning", "suggestion"]),
+  file: Text,
+  line: Schema.Int.check(Schema.isGreaterThan(0)),
+  title: Text,
+  body: Text,
+  suggestion: Text,
+});
+export type ReviewFinding = typeof ReviewFinding.Type;
+export const ReviewReport = Schema.Struct({
+  prId: Text,
+  headSha: Text,
+  generatedAt: UtcTimestamp,
+  source: Schema.Literals(["mock", "google"]),
+  what: Text,
+  why: Text,
+  how: Text,
+  blockers: Schema.Array(Text),
+  findings: Schema.Array(ReviewFinding),
+  complete: Schema.optional(Schema.Boolean),
+  limitations: Schema.optional(Schema.Array(Text)),
+  notes: Schema.optional(Schema.Array(Text)),
+  baseSha: Schema.optional(Text),
+  diffBaseSha: Schema.optional(Text),
+  reportId: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-f0-9-]{36}$/))),
+});
+export type ReviewReport = typeof ReviewReport.Type;
 export const ReviewArtifact = Schema.Struct({
   ...common,
   id: Text,
@@ -61,10 +89,11 @@ export const ReviewArtifact = Schema.Struct({
   repository: Text,
   headSha: Text,
   createdAt: UtcTimestamp,
-  verdict: Schema.Literals(["blocked", "findings", "clear"]),
+  verdict: Schema.Literals(["blocked", "findings", "clear", "incomplete"]),
   findingsCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   blockersCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   summary: Text,
+  report: Schema.optional(ReviewReport),
 });
 export type ReviewArtifact = typeof ReviewArtifact.Type;
 export const Observation = Schema.Struct({

@@ -2,7 +2,8 @@
 
 Транспорт подключён к standalone AWP в dev и preview. Он запускает GigaCode
 на локальном сервере, возвращает данные в существующий `McpAgentProvider`
-и не выполняет approve, комментарии или Code Review. Штатные T3 RPC,
+и не выполняет approve или комментарии. Серверный [Google Review](../google-review/README.md)
+использует этот транспорт отдельными шагами чтения. Штатные T3 RPC,
 desktop/mobile и удалённые окружения этим адаптером не обслуживаются.
 
 ## Подготовка в контуре
@@ -47,10 +48,10 @@ vp run dev:awp
 ## Границы исполнения
 
 Сервер сам строит запрос, промпт и JSON Schema из `packages/contracts/awpData`
-и `packages/shared/awpAgent`. Браузер отправляет только метод чтения и Settings;
+и `packages/shared/awpAgent`. Браузер отправляет метод чтения, Settings и аргументы истории/PR;
 он не задаёт executable, аргументы, промпт, путь конфигурации или схему ответа.
 Допустимы `getPullRequests`, `getMyJiraIssues`, `getTeamActivity`,
-`getReleaseSummary`. Методы записи отклоняются и на клиенте, и на сервере.
+`getReleaseSummary`, `getHistory` и `getReviewTarget`. Методы записи отклоняются и на клиенте, и на сервере.
 
 GigaCode получает `--bare`, режим `plan`, явные MCP server/tool allowlists,
 `--json-schema`, `--output-format json`, выключенную chat recording и предел
@@ -100,7 +101,7 @@ vp run check:changed
 
 Отдельно проверен пассивный запуск установленного GigaCode 26.11.141.
 Браузерный проход с фикстурой проверяет четыре чтения, nullable-поля Jira,
-запрет действий в Reviews и сохранение последнего снимка при ошибке.
+запрет публикации в Reviews и сохранение последнего снимка при ошибке.
 Реальные Git/Jira и качество нормализации моделью здесь не проверены:
 локальная конфигурация GigaCode не содержит подключённых MCP-серверов.
 Перед признанием итерации 1 завершённой выполните Refresh в контуре и

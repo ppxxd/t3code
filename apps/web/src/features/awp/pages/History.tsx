@@ -4,7 +4,7 @@ import { ReleaseHistory, BacklogHistory } from "./DailyHistory";
 import { Button } from "~/components/ui/button";
 import { useAwpStore } from "../store";
 import { contextKey } from "../storage/observation";
-import { EmptyState, Metric, PageTitle, Panel } from "../ui";
+import { EmptyState, Metric, PageTitle, Panel, ExternalLink } from "../ui";
 import { statusLabels } from "../mapping";
 
 const prStates = { open: "Открыт", draft: "Черновик", merged: "Слит", closed: "Закрыт" };
@@ -116,6 +116,14 @@ export function History() {
                     {review.repository} · {review.prId}
                   </p>
                   <p className="break-words">{review.summary}</p>
+                  {review.verdict === "incomplete" && (
+                    <p className="text-warning-foreground">Ревью неполное</p>
+                  )}
+                  {review.report?.reportId && (
+                    <ExternalLink href={`/api/awp/reports/${review.report.reportId}`}>
+                      Открыть полный отчёт
+                    </ExternalLink>
+                  )}
                   <p>
                     Замечаний: {review.findingsCount} · Блокеров: {review.blockersCount}
                   </p>

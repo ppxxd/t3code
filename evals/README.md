@@ -56,3 +56,5 @@ Run only the cases your change touches until they pass. Then do one full run per
 1. Copy the shape above from the closest eval.
 2. Add a script to `package.json`, a README, and a row to the table above.
 3. When a second eval needs code that one eval already has (model clients, the shell simulator, sampling, summaries), move that code to `evals/shared/` and use it from both. Do not build shared code before a second eval needs it.
+
+[AWP review target](awp-review/) checks full-diff pagination and actual HEAD acquisition for the server-side Google Review adapter.

@@ -42,8 +42,15 @@ export function compactReview(
     prId: report.prId,
     headSha: report.headSha,
     createdAt: report.generatedAt,
-    verdict: report.blockers.length ? "blocked" : report.findings.length ? "findings" : "clear",
-    findingsCount: report.findings.length,
+    verdict:
+      report.complete === false
+        ? "incomplete"
+        : report.blockers.length
+          ? "blocked"
+          : report.findings.length || report.notes?.length
+            ? "findings"
+            : "clear",
+    findingsCount: report.findings.length + (report.notes?.length ?? 0),
     blockersCount: report.blockers.length,
     summary: report.what,
   };
@@ -84,6 +91,7 @@ export class BrowserSettingsRepository implements SettingsRepository {
     const data = decode(raw);
     const value = JSON.stringify({
       ...data,
+      reviews: data.reviews.map(({ report: _report, ...summary }) => summary),
       receipts: data.receipts.map((r) => ({ ...r, receipt: { ...r.receipt, body: "" } })),
     });
     this.storage.setItem(BROWSER_KEY, value);

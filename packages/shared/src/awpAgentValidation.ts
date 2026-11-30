@@ -7,6 +7,8 @@ import {
   type Settings,
   type TeamActivity,
   type HistoryPageInput,
+  type ReviewInput,
+  type ReviewTarget,
 } from "@t3tools/contracts/awpData";
 import type { AgentResponses } from "./awpAgent.ts";
 import type { AgentReadMethod } from "@t3tools/contracts/awpData";
@@ -144,12 +146,32 @@ export function validateAgentRead<K extends AgentReadMethod>(
   method: K,
   settings: Settings,
   data: AgentResponses[K],
-  input?: HistoryPageInput,
+  input?: HistoryPageInput | ReviewInput,
 ): AgentResponses[K] {
   switch (method) {
+    case "getReviewTarget": {
+      const target = data as ReviewTarget;
+      const expected = input as ReviewInput | undefined;
+      requireFact(expected !== undefined);
+      prs(settings, [target.pr]);
+      requireFact(
+        target.pr.id === expected!.prId &&
+          target.pr.number === expected!.number &&
+          repoKey(target.pr.repositoryUrl) === repoKey(expected!.repositoryUrl),
+      );
+      requireFact(
+        /^[a-f0-9]{40,64}$/i.test(target.baseSha) && /^[a-f0-9]{40,64}$/i.test(target.diffBaseSha),
+      );
+      if (target.pr.headSha !== expected!.headSha)
+        throw new ProviderError({
+          code: "STALE_HEAD",
+          message: "HEAD PR изменился. Обновите данные перед ревью.",
+        });
+      break;
+    }
     case "getHistory":
       requireFact(input !== undefined);
-      validateHistoryPage(settings, input!, data);
+      validateHistoryPage(settings, input! as HistoryPageInput, data);
       break;
     case "getPullRequests":
       prs(settings, data as readonly PullRequest[]);

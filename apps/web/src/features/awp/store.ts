@@ -19,6 +19,7 @@ import {
   type SettingsRepository,
 } from "./storage/browser";
 import { HttpAgentTransport } from "./rpc/agent";
+import { HttpCodeReviewTool } from "./rpc/review";
 import { HttpAwpStorage } from "./rpc/storage";
 import type {
   AwpEvent,
@@ -81,6 +82,7 @@ interface AwpState {
   cancelBackfill(): void;
   saveSettings(settings: Settings): void;
   runReview(pr: PullRequest): Promise<boolean>;
+  cancelReview(): void;
   decide(pr: PullRequest, decision: ReviewDecision, body: string): Promise<boolean>;
   comment(input: CommentInput): Promise<boolean>;
 }
@@ -94,7 +96,7 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
     providerFactory: factory = (s, receipts) =>
       s.provider === "mock"
         ? new MockProvider(s, receipts)
-        : new McpAgentProvider(s, new HttpAgentTransport()),
+        : new McpAgentProvider(s, new HttpAgentTransport(), new HttpCodeReviewTool(s)),
   } = options;
   if (!Number.isFinite(cacheTtlMs) || cacheTtlMs <= 0) throw new Error("Invalid cache TTL");
   let initial: BrowserData = {
@@ -269,6 +271,10 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
             durable: info.durable,
             storageWarning,
             reviewHistory: [...merged.values()],
+            reports: [...merged.values()]
+              .filter((r) => r.scope === contextKey(get().settings))
+              .flatMap((r) => (r.report ? [r.report] : []))
+              .slice(-30),
           });
           persist();
         })().catch((cause: unknown) => {
@@ -299,6 +305,7 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
             events,
             dailySnapshots,
             backfillHistory,
+            reports: reviews.flatMap((r) => (r.report ? [r.report] : [])).slice(-30),
             reviewHistory: [...get().reviewHistory.filter((r) => r.scope !== scope), ...reviews],
           });
         } catch (cause) {
@@ -465,14 +472,17 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
       runReview(pr) {
         return action(
           "Code Review",
-          (p, signal) => p.runCodeReview({ prId: pr.id, headSha: pr.headSha }, { signal }),
+          (p, signal) => p.runCodeReview({ prId: pr.id, headSha: pr.headSha, pr }, { signal }),
           async (report, signal) => {
-            const artifact = compactReview(
+            const artifact = {
+              ...compactReview(
+                report,
+                contextKey(get().settings),
+                pr.repositoryUrl,
+                get().settings.provider,
+              ),
               report,
-              contextKey(get().settings),
-              pr.repositoryUrl,
-              get().settings.provider,
-            );
+            };
             try {
               await storage.saveReview(artifact, signal);
             } catch (cause) {
@@ -500,6 +510,9 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
             };
           },
         );
+      },
+      cancelReview() {
+        if (get().operation === "Code Review") pending?.abort();
       },
       decide(pr, decision, body) {
         return action(

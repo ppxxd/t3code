@@ -243,6 +243,14 @@ export class MemoryAwpStorage implements AwpStorage {
   async saveReview(raw: ReviewArtifact, signal?: AbortSignal) {
     this.ready(signal);
     const review = decodeReview(raw);
+    if (
+      review.report &&
+      (review.report.prId !== review.prId ||
+        review.report.headSha !== review.headSha ||
+        review.report.generatedAt !== review.createdAt ||
+        review.report.source !== (review.source === "mock" ? "mock" : "google"))
+    )
+      throw new Error("Conflicting AWP stored review report");
     const key = JSON.stringify([review.scope, review.id]);
     if (JSON.stringify(this.reviews.get(key)) === JSON.stringify(review)) return;
     this.stateRevision++;

@@ -156,11 +156,11 @@ describe("AWP providers", () => {
       code: "INVALID_RESPONSE",
     });
     const report = await mock().runCodeReview({ prId: pr.id, headSha: pr.headSha });
-    const wrongSource = new McpAgentProvider(defaultSettings, {
-      execute: async () => ({ schemaVersion: 1, method: "runCodeReview", data: report }),
+    const wrongSource = new McpAgentProvider(defaultSettings, undefined, {
+      run: async () => report,
     });
     await expect(
-      wrongSource.runCodeReview({ prId: pr.id, headSha: pr.headSha }),
+      wrongSource.runCodeReview({ prId: pr.id, headSha: pr.headSha, pr }),
     ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 });
