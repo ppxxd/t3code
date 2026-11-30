@@ -23,19 +23,19 @@
 
 ```sh
 vp install
-vp run dev:awp
+AWP_H2_JAR=/absolute/path/to/h2.jar vp run dev:awp
 # http://127.0.0.1:4310/
-vp run test:awp
+AWP_H2_JAR=/absolute/path/to/h2.jar vp run test:awp
 # unit + Chromium. При первом запуске тестов: cd apps/web && vp exec playwright install chromium --only-shell
 vp run build:awp
 # apps/web/dist/awp/
-vp run preview:awp
+AWP_H2_JAR=/absolute/path/to/h2.jar vp run preview:awp
 # http://127.0.0.1:4311/
 ```
 
 В апстриме зафиксирован Node `26.13.1`; установка Vite+ описана в `docs/operations/00_development.md`. Для ограниченной установки: `vp install --filter @t3tools/web... --filter @t3tools/monorepo --frozen-lockfile`. Зависимости AWP уже входят в workspace/lockfile.
 
-Обычный интерфейс агентов запускается прежним `vp run dev`. AWP не требует БД, pairing, учётных данных Jira/Git или CLI. Dev и preview обслуживают локальный файловый журнал; отдельные статические хостинги этот API не предоставляют. Прямые маршруты: `/`, `/reviews?pr=pr-1`, `/team`, `/releases`, `/history`, `/settings`; работают Back/Forward. Production-серверу нужна SPA-переадресация на `index.html`.
+Обычный интерфейс агентов запускается прежним `vp run dev`. AWP требует JDK 17+ и локальный H2 JAR (`AWP_H2_JAR`); pairing и учётные данные Jira/Git для Mock не нужны. Dev и preview обслуживают локальный файловый журнал; отдельные статические хостинги этот API не предоставляют. Прямые маршруты: `/`, `/reviews?pr=pr-1`, `/team`, `/releases`, `/history`, `/settings`; работают Back/Forward. Production-серверу нужна SPA-переадресация на `index.html`.
 
 ## Поведение и допущения
 
@@ -64,8 +64,9 @@ Store получает `AwpStorage` и адаптер браузерных на�
 отдельным этапом. Экран «История» показывает текущую область и последние
 100 записей каждого вида, сохраняя общий счётчик.
 
-Для корпоративного H2 in-memory подготовлен [bootstrap и порядок подключения](../infra/awp/h2/README.md).
-H2 и восстановление в SQL ещё не подключены к standalone AWP. Штатные БД,
+Standalone AWP автоматически запускает H2 in-memory и восстанавливает SQL-проекцию
+из JSONL до открытия API: [запуск и восстановление](../infra/awp/h2/README.md).
+Исторические запросы идут через H2, журнал остаётся источником истины. Штатные БД,
 RPC, desktop/mobile и реальные провайдеры T3 Code не меняются.
 
 ### Каталог данных и восстановление
@@ -74,9 +75,9 @@ RPC, desktop/mobile и реальные провайдеры T3 Code не мен
 можно задать отдельный каталог перед запуском, одинаковый для dev и preview:
 
 ```sh
-AWP_DATA_DIR=/absolute/private/path/awp vp run dev:awp
+AWP_H2_JAR=/absolute/path/to/h2.jar AWP_DATA_DIR=/absolute/private/path/awp vp run dev:awp
 # Либо после build:awp:
-AWP_DATA_DIR=/absolute/private/path/awp vp run preview:awp
+AWP_H2_JAR=/absolute/path/to/h2.jar AWP_DATA_DIR=/absolute/private/path/awp vp run preview:awp
 ```
 
 Каталог создаётся с правами 0700, файлы — 0600 (POSIX). Проверено на macOS;

@@ -9,6 +9,7 @@ import { GigacodeAgent } from "./gigacodeAgent";
 import { StorageCall } from "@t3tools/contracts/awp";
 import type { Plugin, ViteDevServer, PreviewServer } from "vite-plus";
 import { FileAwpStorage } from "./fileStorage";
+import { H2Projection } from "./h2Projection";
 
 const isProviderError = Schema.is(ProviderError);
 const isAgentReadMethod = Schema.is(AgentReadMethod);
@@ -170,13 +171,16 @@ export function awpStoragePlugin(): Plugin {
     (!relative.startsWith(".." + NodePath.sep) && !NodePath.isAbsolute(relative))
   )
     throw new Error("AWP_DATA_DIR must be outside the repository");
-  const storage = new FileAwpStorage(directory);
+  const storage = new FileAwpStorage(directory, new H2Projection());
   const agent = new GigacodeAgent({
     configPath: process.env.AWP_GIGACODE_CONFIG,
     directory: NodePath.join(directory, "gigacode-runs"),
   });
   const middleware = storageMiddleware(storage, agent);
-  function configure(server: ViteDevServer | PreviewServer) {
+  let enabled = true;
+  async function configure(server: ViteDevServer | PreviewServer) {
+    if (!enabled) return;
+    await storage.initialize();
     server.middlewares.use(middleware);
     server.httpServer?.once("close", () => {
       void storage.close();
@@ -184,8 +188,12 @@ export function awpStoragePlugin(): Plugin {
   }
   return {
     name: "workdesk-awp-storage",
+    configResolved(config) {
+      enabled = config.mode !== "test";
+    },
     configureServer: configure,
     configurePreviewServer: configure,
     closeBundle: () => storage.close(),
+    closePreviewServer: () => storage.close(),
   };
 }

@@ -15,6 +15,15 @@ import {
   type ReviewArtifact,
 } from "@t3tools/contracts/awp";
 
+import type { HistoryProjection } from "./h2Projection";
+
+const scopesOf = (command: StorageCommand): string[] =>
+  command.type === "observe"
+    ? [command.observation.scope]
+    : command.type === "saveReview"
+      ? [command.artifact.scope]
+      : [...new Set(command.events.map((event) => event.scope))];
+
 const Entry = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   sequence: Schema.Int.check(Schema.isGreaterThan(0)),
@@ -70,7 +79,10 @@ export class FileAwpStorage implements AwpStorage {
       }
     }
   };
-  constructor(private readonly directory: string) {
+  constructor(
+    private readonly directory: string,
+    private readonly projection?: HistoryProjection,
+  ) {
     this.journalPath = NodePath.join(directory, "journal.jsonl");
     this.lockPath = NodePath.join(directory, ".writer.lock");
   }
@@ -158,6 +170,7 @@ export class FileAwpStorage implements AwpStorage {
     await restored.initialize();
     const requests = new Map<string, string>();
     let sequence = 0;
+    const scopes = new Set<string>();
     for (const line of content.split("\n").filter(Boolean)) {
       try {
         const frame = decodeFrame(JSON.parse(line) as unknown);
@@ -167,13 +180,18 @@ export class FileAwpStorage implements AwpStorage {
           requests.has(frame.entry.requestId)
         )
           throw new Error("Invalid sequence, checksum or duplicate request");
-        if (frame.entry.command) await apply(restored, frame.entry.command);
+        if (frame.entry.command) {
+          await apply(restored, frame.entry.command);
+          for (const scope of scopesOf(frame.entry.command)) scopes.add(scope);
+        }
         requests.set(frame.entry.requestId, frame.entry.commandHash);
         sequence++;
       } catch {
         throw new Error(`AWP journal is invalid at record ${sequence + 1}; source file preserved`);
       }
     }
+    await this.projection?.initialize();
+    for (const scope of scopes) await this.project(restored, scope);
     if (complete !== bytes.length) {
       await NodeFSP.writeFile(
         NodePath.join(this.directory, `torn-${NodeCrypto.randomUUID()}.bin`),
@@ -257,6 +275,14 @@ export class FileAwpStorage implements AwpStorage {
       this.memory = next;
       this.sequence = entry.sequence;
       this.requests.set(mutation.requestId, commandHash);
+      if (command) {
+        try {
+          for (const scope of scopesOf(command)) await this.project(next, scope);
+        } catch {
+          this.failed = true;
+          throw new Error("AWP journal committed; H2 projection failed. Restart before retrying");
+        }
+      }
     });
   }
   observe(observation: Observation, signal?: AbortSignal) {
@@ -277,13 +303,26 @@ export class FileAwpStorage implements AwpStorage {
       signal,
     );
   }
+  private async project(memory: MemoryAwpStorage, scope: string) {
+    if (this.projection)
+      await this.projection.sync(
+        scope,
+        await memory.listEvents(scope),
+        await memory.listReviews(scope),
+      );
+  }
   listEvents(scope: string) {
-    return this.serial(() => this.memory.listEvents(scope));
+    return this.serial(() =>
+      this.projection ? this.projection.listEvents(scope) : this.memory.listEvents(scope),
+    );
   }
   listReviews(scope: string) {
-    return this.serial(() => this.memory.listReviews(scope));
+    return this.serial(() =>
+      this.projection ? this.projection.listReviews(scope) : this.memory.listReviews(scope),
+    );
   }
   private async release() {
+    await this.projection?.close();
     await this.file?.close();
     this.file = null;
     if (this.lease) {

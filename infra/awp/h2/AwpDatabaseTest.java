@@ -11,7 +11,7 @@ public final class AwpDatabaseTest {
             try (var statement = connection.createStatement()) {
                 statement.executeUpdate("INSERT INTO awp_scope VALUES (REPEAT('a',64), 'private-test-scope')");
                 statement.executeUpdate("INSERT INTO awp_event VALUES (REPEAT('b',64), REPEAT('a',64), 1, "
-                        + "'TEST-1', 'issue_status_changed', 1, CURRENT_TIMESTAMP, NULL, 'internal', '{}')");
+                        + "'TEST-1', 'issue_status_changed', 1, CURRENT_TIMESTAMP, NULL, 'internal', '{}', 0)");
                 AwpDatabase.initialize(connection, migrations);
                 try (var rows = statement.executeQuery("SELECT COUNT(*) FROM awp_event")) {
                     rows.next();

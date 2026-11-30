@@ -1,0 +1,175 @@
+// @effect-diagnostics nodeBuiltinImport:off - Real JVM/H2 integration with an isolated journal and private pipes.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeCrypto from "node:crypto";
+import { expect, it } from "vite-plus/test";
+import { H2Projection } from "./h2Projection";
+import { FileAwpStorage } from "./fileStorage";
+import type { Observation, ReviewArtifact } from "@t3tools/contracts/awp";
+
+const observation: Observation = {
+  scope: "mock:команда\tSQL'",
+  source: "mock",
+  observedAt: "2026-11-30T12:00:00.000Z",
+  issues: [{ entityId: "APP-1", status: "todo" }],
+  pullRequests: [],
+};
+const review: ReviewArtifact = {
+  schemaVersion: 1,
+  scope: observation.scope,
+  source: "mock",
+  sensitivity: "internal",
+  id: "report-1",
+  prId: "pr-1",
+  repository: "repo",
+  headSha: "sha",
+  createdAt: observation.observedAt,
+  verdict: "clear",
+  findingsCount: 0,
+  blockersCount: 0,
+  summary: "Итог\nс табуляцией\tи SQL ' ;",
+};
+async function setup() {
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "awp-h2-journal-"));
+  const stores: FileAwpStorage[] = [];
+  return {
+    directory,
+    open(projection = new H2Projection()) {
+      const storage = new FileAwpStorage(directory, projection);
+      stores.push(storage);
+      return storage;
+    },
+    async [Symbol.asyncDispose]() {
+      await Promise.allSettled(stores.map((store) => store.close()));
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    },
+  };
+}
+it("rebuilds real H2 from JSONL across JVM restarts without duplicating events, reviews or requests", async () => {
+  await using env = await setup();
+  const first = env.open();
+  await first.initialize();
+  const request = {
+    requestId: NodeCrypto.randomUUID(),
+    command: { type: "observe" as const, observation },
+  };
+  await first.mutate(request);
+  await first.observe({ ...observation, issues: [{ entityId: "APP-1", status: "review" }] });
+  await first.saveReview(review);
+  const events = await first.listEvents(observation.scope);
+  expect(events).toHaveLength(1);
+  await first.appendEvents(events);
+  await first.saveReview({ ...review, summary: "Обновлено" });
+  await first.saveReview({ ...review, scope: "another-scope" });
+  await first.close();
+  const journal = NodePath.join(env.directory, "journal.jsonl");
+  const bytes = await NodeFSP.readFile(journal);
+  const second = env.open();
+  await second.initialize();
+  expect(await NodeFSP.readFile(journal)).toEqual(bytes);
+  expect(await second.listEvents(observation.scope)).toEqual(events);
+  expect(await second.listReviews(observation.scope)).toEqual([
+    { ...review, summary: "Обновлено" },
+  ]);
+  expect(await second.listReviews("another-scope")).toEqual([
+    { ...review, scope: "another-scope" },
+  ]);
+  expect(await second.listEvents("absent")).toEqual([]);
+  await second.mutate(request);
+  expect(await NodeFSP.readFile(journal)).toEqual(bytes);
+  await second.observe({ ...observation, issues: [{ entityId: "APP-1", status: "review" }] });
+  await second.observe({ ...observation, issues: [{ entityId: "APP-1", status: "done" }] });
+  expect((await second.listEvents(observation.scope)).map((event) => event.revision)).toEqual([
+    1, 2,
+  ]);
+  const beforeConflict = await NodeFSP.readFile(journal);
+  await expect(
+    second.appendEvents([{ ...events[0]!, entityId: "conflicting-entity" }]),
+  ).rejects.toThrow("Conflicting");
+  expect(await NodeFSP.readFile(journal)).toEqual(beforeConflict);
+  await second.close();
+  const third = env.open();
+  expect(await third.listEvents(observation.scope)).toHaveLength(2);
+  expect(await third.listReviews(observation.scope)).toHaveLength(1);
+});
+it("keeps a committed journal record after projection failure and restores it on restart", async () => {
+  await using env = await setup();
+  const projection = new H2Projection();
+  const first = env.open(projection);
+  await first.observe(observation);
+  projection.sync = async () => {
+    throw new Error("Projection unavailable");
+  };
+  await expect(first.saveReview(review)).rejects.toThrow("journal committed");
+  await expect(first.listReviews(observation.scope)).rejects.toThrow("restart");
+  await first.close();
+  const second = env.open();
+  expect(await second.listReviews(observation.scope)).toEqual([review]);
+  await second.saveReview(review);
+  expect(await second.listReviews(observation.scope)).toEqual([review]);
+});
+it("queries SQL state and rolls back an invalid scope replacement atomically", async () => {
+  const projection = new H2Projection();
+  try {
+    await projection.initialize();
+    await projection.sync(observation.scope, [], [review]);
+    expect(await projection.listReviews(observation.scope)).toEqual([review]);
+    await expect(projection.sync(observation.scope, [], [review, review])).rejects.toThrow(
+      "query failed",
+    );
+    expect(await projection.listReviews(observation.scope)).toEqual([review]);
+  } finally {
+    await projection.close();
+  }
+});
+
+it("initializes H2 before dev/preview access and awaits JVM and journal cleanup on close", async () => {
+  const { createServer, preview } = await import("vite-plus");
+  const { awpStoragePlugin } = await import("./storagePlugin");
+  await using env = await setup();
+  const previous = process.env.AWP_DATA_DIR;
+  process.env.AWP_DATA_DIR = env.directory;
+  try {
+    const first = env.open();
+    await first.saveReview(review);
+    await first.close();
+    const config = {
+      configFile: false as const,
+      root: env.directory,
+      mode: "development",
+      logLevel: "silent" as const,
+      server: { port: 0, host: "127.0.0.1", strictPort: false },
+      preview: { port: 0, host: "127.0.0.1", strictPort: false },
+    };
+    const dev = await createServer({ ...config, plugins: [awpStoragePlugin()] });
+    try {
+      await dev.listen();
+    } finally {
+      await dev.close();
+    }
+    await expect(NodeFSP.access(NodePath.join(env.directory, ".writer.lock"))).rejects.toThrow();
+    const production = await preview({ ...config, plugins: [awpStoragePlugin()] });
+    try {
+      const address = production.httpServer.address();
+      if (!address || typeof address === "string") throw new Error("No HTTP address");
+      const origin = `http://127.0.0.1:${address.port}`;
+      const session = (await (
+        await fetch(origin + "/api/awp/session", { headers: { "x-awp-client": "1" } })
+      ).json()) as { token: string };
+      const response = await fetch(origin + "/api/awp/storage", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-awp-token": session.token },
+        body: JSON.stringify({ method: "listReviews", scope: observation.scope }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ schemaVersion: 1, data: [review] });
+    } finally {
+      await production.close();
+    }
+    await expect(NodeFSP.access(NodePath.join(env.directory, ".writer.lock"))).rejects.toThrow();
+  } finally {
+    if (previous === undefined) delete process.env.AWP_DATA_DIR;
+    else process.env.AWP_DATA_DIR = previous;
+  }
+});

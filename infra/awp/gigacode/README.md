@@ -28,12 +28,13 @@ desktop/mobile и удалённые окружения этим адаптер�
 4. Запустите сервер с указателем на конфиг, например:
 
 ```sh
+AWP_H2_JAR=/absolute/path/to/h2.jar \
 AWP_DATA_DIR=/absolute/private/path/awp \
 AWP_GIGACODE_CONFIG=/absolute/private/path/awp-gigacode.json \
 vp run dev:awp
 
 # После build:awp та же конфигурация работает с:
-# vp run preview:awp
+# AWP_H2_JAR=/absolute/path/to/h2.jar vp run preview:awp
 ```
 
 Конфигурация, учётные данные и пути не вводятся в браузере и не попадают в Git.
@@ -87,7 +88,7 @@ stderr не возвращается браузеру. Настройка read-o
 ## Что проверено
 
 ```sh
-vp run test:awp
+AWP_H2_JAR=/absolute/path/to/h2.jar vp run test:awp
 vp run build:awp
 vp run check:changed
 ```

@@ -4,11 +4,14 @@
 
 ```sh
 vp install
+export AWP_H2_JAR=/absolute/path/to/h2.jar
 vp run dev:awp
 # http://127.0.0.1:4310/
 ```
 
-Проверки: `vp run test:awp`, `vp run build:awp`. Архитектура и подключение MCP / Google Code Review: [docs/AWP.md](docs/AWP.md).
+Нужны JDK 17+ и локальный H2 2.x JAR. [Запуск и восстановление истории](infra/awp/h2/README.md).
+
+Проверки (с тем же `AWP_H2_JAR`): `vp run test:awp`, `vp run build:awp`. Архитектура и подключение MCP / Google Code Review: [docs/AWP.md](docs/AWP.md).
 
 Ниже сохранена документация исходного проекта. Обычный интерфейс агентов запускается через `vp run dev`.
 

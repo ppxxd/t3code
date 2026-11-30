@@ -4,7 +4,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 
-/** Called by the future JVM host before exposing the AWP repository. */
+/** Called by the JVM projection host before exposing AWP history. */
 public final class AwpDatabase {
     public static final int SCHEMA_VERSION = 1;
 
