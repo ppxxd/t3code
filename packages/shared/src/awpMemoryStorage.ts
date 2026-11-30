@@ -6,6 +6,9 @@ import {
   Observation,
   ReviewArtifact,
   DailySnapshot,
+  HistoryImport,
+  HistoryRange,
+  type BackfillReceipt,
   type AwpStorage,
   type StorageInfo,
 } from "@t3tools/contracts/awp";
@@ -14,6 +17,11 @@ const decodeEvent = Schema.decodeUnknownSync(AwpEvent);
 const decodeObservation = Schema.decodeUnknownSync(Observation);
 const decodeEvents = Schema.decodeUnknownSync(Schema.Array(AwpEvent));
 const decodeReview = Schema.decodeUnknownSync(ReviewArtifact);
+const decodeImport = Schema.decodeUnknownSync(HistoryImport);
+const decodeRange = Schema.decodeUnknownSync(HistoryRange);
+const sameEvent = (a: AwpEvent, b: AwpEvent) =>
+  JSON.stringify(a.evidence ? { ...a, observedAt: "" } : a) ===
+  JSON.stringify(b.evidence ? { ...b, observedAt: "" } : b);
 const decodeDaily = Schema.decodeUnknownSync(DailySnapshot);
 const dailyContent = (snapshot: DailySnapshot) => JSON.stringify({ ...snapshot, observedAt: "" });
 const digest = (value: unknown) =>
@@ -25,6 +33,7 @@ export class MemoryAwpStorage implements AwpStorage {
   private stateRevision = 0;
   private events = new Map<string, AwpEvent>();
   private readonly reviews = new Map<string, ReviewArtifact>();
+  private readonly backfills = new Map<string, BackfillReceipt>();
   private daily = new Map<string, DailySnapshot>();
   private baselines = new Map<string, Map<string, Fact>>();
 
@@ -35,6 +44,7 @@ export class MemoryAwpStorage implements AwpStorage {
     const copy = new MemoryAwpStorage();
     copy.version = this.version;
     copy.stateRevision = this.stateRevision;
+    for (const [key, value] of this.backfills) copy.backfills.set(key, value);
     for (const [key, value] of this.daily) copy.daily.set(key, value);
     for (const [key, value] of this.events) copy.events.set(key, value);
     for (const [key, value] of this.reviews) copy.reviews.set(key, value);
@@ -158,17 +168,73 @@ export class MemoryAwpStorage implements AwpStorage {
     const batch = new Map<string, AwpEvent>();
     for (const e of decoded) {
       const prior = batch.get(e.eventId) ?? this.events.get(e.eventId);
-      if (prior && JSON.stringify(prior) !== JSON.stringify(e))
-        throw new Error("Conflicting AWP event ID");
+      if (prior && !sameEvent(prior, e)) throw new Error("Conflicting AWP event ID");
       batch.set(e.eventId, e);
     }
     return decoded;
+  }
+  async importHistory(raw: HistoryImport, signal?: AbortSignal) {
+    this.ready(signal);
+    const batch = decodeImport(raw);
+    decodeRange(batch);
+    const from = Date.parse(batch.from),
+      to = Date.parse(batch.to);
+    if (
+      to > Date.parse(batch.completedAt) ||
+      batch.events.some(
+        (e) =>
+          e.scope !== batch.scope ||
+          e.source !== batch.source ||
+          !e.evidence ||
+          !e.occurredAt ||
+          e.observedAt !== batch.completedAt ||
+          e.eventId !== digest([batch.scope, "source_history", e.entityId, e.evidence.eventId]) ||
+          Date.parse(e.occurredAt) < from ||
+          Date.parse(e.occurredAt) >= to,
+      )
+    )
+      throw new Error("AWP history import does not match the completed interval");
+    const events = this.validateEvents(batch.events);
+    const ids = new Set(events.map((e) => e.eventId));
+    if (
+      [...this.events.values()].some(
+        (e) =>
+          e.scope === batch.scope &&
+          e.evidence &&
+          e.occurredAt &&
+          Date.parse(e.occurredAt) >= from &&
+          Date.parse(e.occurredAt) < to &&
+          !ids.has(e.eventId),
+      )
+    )
+      throw new Error("AWP history import omitted previously confirmed source events");
+    const receipt: BackfillReceipt = {
+      schemaVersion: 1,
+      scope: batch.scope,
+      source: batch.source,
+      sensitivity: "internal",
+      from: batch.from,
+      to: batch.to,
+      completedAt: batch.completedAt,
+      eventCount: new Set(events.map((e) => e.eventId)).size,
+    };
+    const key = JSON.stringify([batch.scope, batch.from, batch.to]);
+    this.ready(signal);
+    const changed = events.some((e) => !this.events.has(e.eventId));
+    if (!changed && this.backfills.get(key)?.eventCount === receipt.eventCount) return;
+    for (const e of events) if (!this.events.has(e.eventId)) this.events.set(e.eventId, e);
+    this.backfills.set(key, receipt);
+    this.stateRevision++;
+  }
+  async listBackfills(scope: string) {
+    this.ready();
+    return structuredClone([...this.backfills.values()].filter((r) => r.scope === scope));
   }
   async appendEvents(raw: readonly AwpEvent[], signal?: AbortSignal) {
     this.ready(signal);
     const decoded = this.validateEvents(raw);
     if (decoded.some((e) => !this.events.has(e.eventId))) this.stateRevision++;
-    for (const e of decoded) this.events.set(e.eventId, e);
+    for (const e of decoded) if (!this.events.has(e.eventId)) this.events.set(e.eventId, e);
   }
   async listEvents(scope: string) {
     this.ready();

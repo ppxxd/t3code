@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Standalone AWP is Russian-only and does not mount the upstream GT provider. */
+import { Backfill } from "./Backfill";
 import { ReleaseHistory, BacklogHistory } from "./DailyHistory";
 import { Button } from "~/components/ui/button";
 import { useAwpStore } from "../store";
@@ -32,7 +33,9 @@ export function History() {
   const state = useAwpStore((s) => s);
   const scope = contextKey(state.settings);
   const reviews = state.reviewHistory.filter((r) => r.scope === scope).toReversed();
-  const events = state.events.toReversed();
+  const events = state.events.toSorted((a, b) =>
+    (b.occurredAt ?? b.observedAt).localeCompare(a.occurredAt ?? a.observedAt),
+  );
   return (
     <>
       <PageTitle
@@ -58,9 +61,9 @@ export function History() {
       )}
       <div className="mb-6 grid gap-4 sm:grid-cols-2">
         <Metric
-          label="Изменений статусов"
+          label="Записей переходов"
           value={events.length}
-          detail="Наблюдаемые переходы, без подмены истории источника"
+          detail="Переходы источников и наблюдения Refresh помечены отдельно"
         />
         <Metric
           label="Итогов ревью"
@@ -69,6 +72,7 @@ export function History() {
         />
       </div>
       <div className="mb-6 space-y-6">
+        <Backfill />
         <ReleaseHistory snapshots={state.dailySnapshots} />
         <BacklogHistory snapshots={state.dailySnapshots} />
       </div>
@@ -89,7 +93,9 @@ export function History() {
                       : `${prStates[event.from.state]} / ${reviewStates[event.from.reviewState]} → ${prStates[event.to.state]} / ${reviewStates[event.to.reviewState]}`}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Наблюдалось {new Date(event.observedAt).toLocaleString("ru-RU")}
+                    {event.evidence
+                      ? `Источник: ${new Date(event.occurredAt!).toLocaleString("ru-RU")} · получено ${new Date(event.observedAt).toLocaleString("ru-RU")}`
+                      : `Наблюдение Refresh: ${new Date(event.observedAt).toLocaleString("ru-RU")}`}
                   </p>
                 </li>
               ))}

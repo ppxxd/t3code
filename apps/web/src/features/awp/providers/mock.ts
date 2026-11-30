@@ -6,6 +6,9 @@ import {
   ReviewReport,
   type PullRequest,
   type Settings,
+  type HistoryPageInput,
+  type HistoryPage,
+  type SourceTransition,
 } from "../domain";
 import { createFixtures } from "../fixtures";
 import { mapRelease, mapTeam, scopeData } from "../mapping";
@@ -86,6 +89,54 @@ export class MockProvider implements DataProvider {
       });
     validateReviewTarget(pr, input.headSha);
     return pr;
+  }
+  async getHistory(input: HistoryPageInput, options?: RequestOptions): Promise<HistoryPage> {
+    await this.ready(options);
+    const { issues, pullRequests } = this.scoped();
+    const issue = issues[0],
+      pr = pullRequests[0];
+    const facts: SourceTransition[] = [];
+    if (issue)
+      facts.push({
+        system: "jira",
+        sourceEventId: "mock-changelog-1",
+        revision: 1,
+        occurredAt: "2026-11-23T10:00:00.000Z",
+        key: issue.key,
+        project: issue.project,
+        board: issue.board,
+        url: issue.url,
+        from: "todo",
+        to: "in_progress",
+      });
+    if (pr)
+      facts.push({
+        system: "git",
+        sourceEventId: "mock-pr-event-1",
+        revision: 1,
+        occurredAt: "2026-11-25T10:00:00.000Z",
+        repositoryUrl: pr.repositoryUrl,
+        number: pr.number,
+        url: pr.url,
+        from: { state: "draft", reviewState: "pending" },
+        to: { state: "open", reviewState: "pending" },
+      });
+    const matching = facts.filter(
+      (e) =>
+        Date.parse(e.occurredAt) >= Date.parse(input.range.from) &&
+        Date.parse(e.occurredAt) < Date.parse(input.range.to),
+    );
+    const offset = input.cursor === null ? 0 : input.cursor === "mock:1" ? 1 : -1;
+    if (offset < 0)
+      throw new ProviderError({ code: "INVALID_RESPONSE", message: "Некорректный курсор Mock." });
+    const nextCursor = offset + 1 < matching.length ? "mock:1" : null;
+    return {
+      ...input.range,
+      cursor: input.cursor,
+      nextCursor,
+      complete: nextCursor === null,
+      events: matching.slice(offset, offset + 1),
+    };
   }
   async getPullRequests(options?: RequestOptions) {
     await this.ready(options);

@@ -7,6 +7,8 @@ import type {
   ReviewDecision,
   ReviewReport,
   TeamActivity,
+  HistoryPage,
+  HistoryPageInput,
 } from "../domain";
 
 export interface RequestOptions {
@@ -21,6 +23,7 @@ export interface DecisionInput extends ReviewInput {
   readonly body: string;
 }
 export interface DataProvider {
+  getHistory(input: HistoryPageInput, options?: RequestOptions): Promise<HistoryPage>;
   getPullRequests(options?: RequestOptions): Promise<readonly PullRequest[]>;
   getMyJiraIssues(options?: RequestOptions): Promise<readonly JiraIssue[]>;
   getTeamActivity(options?: RequestOptions): Promise<readonly TeamActivity[]>;

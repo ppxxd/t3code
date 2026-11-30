@@ -14,16 +14,19 @@ import {
   type Observation,
   type ReviewArtifact,
   type DailySnapshot,
+  type HistoryImport,
 } from "@t3tools/contracts/awp";
 
 import type { HistoryProjection } from "./h2Projection";
 
 const scopesOf = (command: StorageCommand): string[] =>
-  command.type === "observe" || command.type === "capture"
-    ? [command.observation.scope]
-    : command.type === "saveReview"
-      ? [command.artifact.scope]
-      : [...new Set(command.events.map((event) => event.scope))];
+  command.type === "importHistory"
+    ? [command.batch.scope]
+    : command.type === "observe" || command.type === "capture"
+      ? [command.observation.scope]
+      : command.type === "saveReview"
+        ? [command.artifact.scope]
+        : [...new Set(command.events.map((event) => event.scope))];
 
 const Entry = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -49,6 +52,8 @@ const missing = (cause: unknown) =>
 
 async function apply(storage: MemoryAwpStorage, command: StorageCommand, signal?: AbortSignal) {
   switch (command.type) {
+    case "importHistory":
+      return storage.importHistory(command.batch, signal);
     case "capture":
       return storage.capture(command.observation, command.snapshot, signal);
     case "observe":
@@ -288,6 +293,17 @@ export class FileAwpStorage implements AwpStorage {
       }
     });
   }
+  importHistory(batch: HistoryImport, signal?: AbortSignal) {
+    return this.mutate(
+      { requestId: NodeCrypto.randomUUID(), command: { type: "importHistory", batch } },
+      signal,
+    );
+  }
+  listBackfills(scope: string) {
+    return this.serial(() =>
+      this.projection ? this.projection.listBackfills(scope) : this.memory.listBackfills(scope),
+    );
+  }
   capture(observation: Observation, snapshot: DailySnapshot, signal?: AbortSignal) {
     return this.mutate(
       { requestId: NodeCrypto.randomUUID(), command: { type: "capture", observation, snapshot } },
@@ -326,6 +342,7 @@ export class FileAwpStorage implements AwpStorage {
         await memory.listEvents(scope),
         await memory.listReviews(scope),
         await memory.listDailySnapshots(scope),
+        await memory.listBackfills(scope),
       );
   }
   listEvents(scope: string) {

@@ -229,3 +229,30 @@ it("restores daily snapshots from JSONL into H2 with one row per UTC day and no 
     .map((line) => JSON.parse(line));
   expect(frames.filter((frame) => frame.entry.command?.type === "capture")).toHaveLength(3);
 });
+
+it("replays imported source history and completed intervals into H2 across restarts without duplicates", async () => {
+  const { historyImport } = await import("@t3tools/shared/awpHistory");
+  const { defaultSettings } = await import("../../src/features/awp/fixtures");
+  const { MockProvider } = await import("../../src/features/awp/providers/mock");
+  const { readHistory } = await import("@t3tools/shared/awpHistory");
+  const provider = new MockProvider(defaultSettings, [], undefined, 0);
+  const range = { from: "2026-11-01T00:00:00.000Z", to: "2026-11-30T00:00:00.000Z" };
+  const facts = await readHistory(defaultSettings, range, (input) => provider.getHistory(input));
+  const batch = historyImport(defaultSettings, range, facts, "2026-11-30T12:00:00.000Z");
+  await using env = await setup();
+  const first = env.open();
+  await first.importHistory(batch);
+  await first.close();
+  const second = env.open();
+  const original = await second.listEvents(batch.scope);
+  expect(original).toHaveLength(2);
+  expect(await second.listBackfills(batch.scope)).toHaveLength(1);
+  await second.importHistory(
+    historyImport(defaultSettings, range, facts, "2026-12-01T12:00:00.000Z"),
+  );
+  expect(await second.listEvents(batch.scope)).toEqual(original);
+  expect(await second.listBackfills(batch.scope)).toHaveLength(1);
+  expect(await second.listDailySnapshots(batch.scope)).toEqual([]);
+  await second.close();
+  expect(await env.open().listEvents(batch.scope)).toEqual(original);
+});

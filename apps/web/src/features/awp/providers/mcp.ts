@@ -1,4 +1,4 @@
-import { ProviderError, type CommentInput, type Settings } from "../domain";
+import { ProviderError, type CommentInput, type Settings, type HistoryPageInput } from "../domain";
 import {
   buildAgentRequest,
   parseAgentResponse,
@@ -38,6 +38,9 @@ export class McpAgentProvider implements DataProvider {
     );
     options?.signal?.throwIfAborted();
     return parseAgentResponse(method, raw);
+  }
+  getHistory(input: HistoryPageInput, options?: RequestOptions) {
+    return this.call("getHistory", input, options);
   }
   getPullRequests(options?: RequestOptions) {
     return this.call("getPullRequests", null, options);

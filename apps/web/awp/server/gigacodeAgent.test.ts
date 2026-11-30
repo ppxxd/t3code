@@ -42,6 +42,10 @@ async function setup() {
     Date.parse("2026-11-30T12:00:00Z"),
   );
   const responses = {
+    getHistory: await provider.getHistory({
+      range: { from: "2026-11-01T00:00:00.000Z", to: "2026-11-30T00:00:00.000Z" },
+      cursor: null,
+    }),
     getPullRequests: await provider.getPullRequests(),
     getMyJiraIssues: await provider.getMyJiraIssues(),
     getTeamActivity: (await provider.getTeamActivity()).map((r) => ({
@@ -276,4 +280,22 @@ it("blocks writes in the browser transport before sending any request", async ()
     ),
   ).rejects.toMatchObject({ code: "READ_ONLY" });
   expect(requests).toBe(0);
+});
+
+it("routes history reads to Git and Jira and validates the echoed interval before returning a page", async () => {
+  await using env = await setup();
+  const agent = new GigacodeAgent({ configPath: env.configPath, directory: env.runDirectory });
+  const input = {
+    range: { from: "2026-11-01T00:00:00.000Z", to: "2026-11-30T00:00:00.000Z" },
+    cursor: null,
+  };
+  const answer = await agent.execute({ method: "getHistory", context: settings, input });
+  expect(answer.data).toEqual(env.responses.getHistory);
+  await expect(
+    agent.execute({
+      method: "getHistory",
+      context: settings,
+      input: { ...input, cursor: "unexpected" },
+    }),
+  ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });

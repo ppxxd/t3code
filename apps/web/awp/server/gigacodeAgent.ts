@@ -232,7 +232,7 @@ export class GigacodeAgent {
       const names =
         input.method === "getPullRequests"
           ? config.gitServers
-          : input.method === "getTeamActivity"
+          : input.method === "getTeamActivity" || input.method === "getHistory"
             ? [...config.gitServers, ...config.jiraServers]
             : config.jiraServers;
       const mcpServers = Object.fromEntries(
@@ -244,7 +244,11 @@ export class GigacodeAgent {
       temporary = await NodeFSP.mkdtemp(NodePath.join(this.options.directory, "read-"));
       const mcpPath = NodePath.join(temporary, "mcp.json");
       const schemaPath = NodePath.join(temporary, "schema.json");
-      const request = buildAgentRequest(input.method, input.context);
+      const request = buildAgentRequest(
+        input.method,
+        input.context,
+        input.method === "getHistory" ? input.input : null,
+      );
       const schema = {
         ...request.responseSchema.schema,
         $defs: request.responseSchema.definitions,
@@ -286,16 +290,18 @@ export class GigacodeAgent {
       try {
         const messages = decodeMessages(JSON.parse(stdout) as unknown);
         const groups: string[][] = [];
+        const historyRead = input.method === "getHistory";
         const teamRead = input.method === "getTeamActivity" && input.context.team.length > 0;
         if (
-          (input.method === "getPullRequests" || teamRead) &&
+          (input.method === "getPullRequests" || teamRead || historyRead) &&
           input.context.repositories.length > 0
         )
           groups.push([...config.gitServers]);
         if (
           (input.method === "getMyJiraIssues" ||
             input.method === "getReleaseSummary" ||
-            teamRead) &&
+            teamRead ||
+            historyRead) &&
           input.context.jiraProjects.length > 0
         )
           groups.push([...config.jiraServers]);
@@ -310,7 +316,12 @@ export class GigacodeAgent {
         });
       }
       const data = parseAgentResponse(input.method, raw);
-      validateAgentRead(input.method, input.context, data);
+      validateAgentRead(
+        input.method,
+        input.context,
+        data,
+        input.method === "getHistory" ? input.input : undefined,
+      );
       return { schemaVersion: 1, method: input.method, data };
     } finally {
       try {

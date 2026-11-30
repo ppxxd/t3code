@@ -1,3 +1,4 @@
+import { validateHistoryPage } from "./awpHistory.ts";
 import {
   ProviderError,
   type JiraIssue,
@@ -5,6 +6,7 @@ import {
   type ReleaseSummary,
   type Settings,
   type TeamActivity,
+  type HistoryPageInput,
 } from "@t3tools/contracts/awpData";
 import type { AgentResponses } from "./awpAgent.ts";
 import type { AgentReadMethod } from "@t3tools/contracts/awpData";
@@ -142,8 +144,13 @@ export function validateAgentRead<K extends AgentReadMethod>(
   method: K,
   settings: Settings,
   data: AgentResponses[K],
+  input?: HistoryPageInput,
 ): AgentResponses[K] {
   switch (method) {
+    case "getHistory":
+      requireFact(input !== undefined);
+      validateHistoryPage(settings, input!, data);
+      break;
     case "getPullRequests":
       prs(settings, data as readonly PullRequest[]);
       break;

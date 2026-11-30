@@ -43,3 +43,11 @@ CREATE TABLE IF NOT EXISTS awp_daily_snapshot (
   payload_json CLOB NOT NULL,
   PRIMARY KEY (scope_id, snapshot_date)
 );
+
+CREATE TABLE IF NOT EXISTS awp_backfill (
+  scope_id CHAR(64) NOT NULL REFERENCES awp_scope(scope_id),
+  from_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  to_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  payload_json CLOB NOT NULL,
+  PRIMARY KEY (scope_id, from_at, to_at)
+);

@@ -40,6 +40,9 @@ const event = {
   revision: Schema.Int.check(Schema.isGreaterThan(0)),
   observedAt: UtcTimestamp,
   occurredAt: Schema.NullOr(UtcTimestamp),
+  evidence: Schema.optional(
+    Schema.Struct({ kind: Schema.Literal("source_history"), eventId: Text }),
+  ),
 };
 export const AwpEvent = Schema.Union([
   Schema.Struct({
@@ -125,6 +128,29 @@ export const DailySnapshot = Schema.Struct({
   ),
 );
 export type DailySnapshot = typeof DailySnapshot.Type;
+export const HistoryRange = Schema.Struct({ from: UtcTimestamp, to: UtcTimestamp }).check(
+  Schema.makeFilter(
+    (value) =>
+      Date.parse(value.from) < Date.parse(value.to) &&
+      Date.parse(value.to) - Date.parse(value.from) <= 31 * 24 * 60 * 60_000,
+  ),
+);
+export type HistoryRange = typeof HistoryRange.Type;
+export const BackfillReceipt = Schema.Struct({
+  ...common,
+  ...HistoryRange.fields,
+  completedAt: UtcTimestamp,
+  eventCount: Count,
+});
+export type BackfillReceipt = typeof BackfillReceipt.Type;
+export const HistoryImport = Schema.Struct({
+  ...HistoryRange.fields,
+  scope: Text,
+  source: ProviderKind,
+  completedAt: UtcTimestamp,
+  events: Schema.Array(AwpEvent).check(Schema.isMaxLength(10_000)),
+});
+export type HistoryImport = typeof HistoryImport.Type;
 export const StorageInfo = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   durable: Schema.Boolean,
@@ -137,6 +163,8 @@ export interface AwpStorage {
   observe(observation: Observation, signal?: AbortSignal): Promise<void>;
   capture(observation: Observation, snapshot: DailySnapshot, signal?: AbortSignal): Promise<void>;
   listDailySnapshots(scope: string): Promise<readonly DailySnapshot[]>;
+  importHistory(batch: HistoryImport, signal?: AbortSignal): Promise<void>;
+  listBackfills(scope: string): Promise<readonly BackfillReceipt[]>;
   appendEvents(events: readonly AwpEvent[], signal?: AbortSignal): Promise<void>;
   listEvents(scope: string): Promise<readonly AwpEvent[]>;
   saveReview(artifact: ReviewArtifact, signal?: AbortSignal): Promise<void>;
@@ -144,6 +172,7 @@ export interface AwpStorage {
 }
 
 export const StorageCommand = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("importHistory"), batch: HistoryImport }),
   Schema.Struct({
     type: Schema.Literal("capture"),
     observation: Observation,
@@ -161,6 +190,7 @@ export const StorageMutation = Schema.Struct({
 export type StorageMutation = typeof StorageMutation.Type;
 export const StorageCall = Schema.Union([
   Schema.Struct({ method: Schema.Literal("initialize") }),
+  Schema.Struct({ method: Schema.Literal("listBackfills"), scope: Text }),
   Schema.Struct({ method: Schema.Literal("listEvents"), scope: Text }),
   Schema.Struct({ method: Schema.Literal("listDailySnapshots"), scope: Text }),
   Schema.Struct({ method: Schema.Literal("listReviews"), scope: Text }),

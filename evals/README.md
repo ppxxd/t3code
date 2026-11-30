@@ -13,6 +13,8 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [test-signal](test-signal/)               | Whether a cheap model running the test-signal check flags low-signal tests.                          |
 | [workflow-authoring](workflow-authoring/) | Whether a model writes a working workflow file from the `t3-workflows` skill alone.                  |
 
+[AWP source history](awp-history/) has a focused installed-GigaCode runner for pagination, untrusted issue content and unavailable history endpoints.
+
 ## Run an eval
 
 1. Run `vp i` at the repo root.

@@ -6,6 +6,7 @@ import {
   UtcTimestamp,
   CalendarDate,
   StatusCounts,
+  HistoryRange,
 } from "./awp.ts";
 export { ProviderKind, IssueStatus, StatusCounts };
 
@@ -200,14 +201,67 @@ export class ProviderError extends Schema.TaggedError<ProviderError>()("AwpProvi
   message: Schema.String,
 }) {}
 
+const HistoryFact = {
+  sourceEventId: Text,
+  occurredAt: UtcTimestamp,
+  revision: Line,
+};
+export const SourceTransition = Schema.Union([
+  Schema.Struct({
+    ...HistoryFact,
+    system: Schema.Literal("jira"),
+    key: Text,
+    project: Text,
+    board: Schema.NullOr(Text),
+    url: HttpsUrl,
+    from: IssueStatus,
+    to: IssueStatus,
+  }),
+  Schema.Struct({
+    ...HistoryFact,
+    system: Schema.Literal("git"),
+    repositoryUrl: HttpsUrl,
+    number: Line,
+    url: HttpsUrl,
+    from: PrState,
+    to: PrState,
+  }),
+]);
+export type SourceTransition = typeof SourceTransition.Type;
+export const HistoryPageInput = Schema.Struct({ range: HistoryRange, cursor: Schema.NullOr(Text) });
+export type HistoryPageInput = typeof HistoryPageInput.Type;
+export const HistoryPage = Schema.Struct({
+  ...HistoryRange.fields,
+  cursor: Schema.NullOr(Text),
+  nextCursor: Schema.NullOr(Text),
+  complete: Schema.Boolean,
+  events: Schema.Array(SourceTransition).check(Schema.isMaxLength(200)),
+});
+export type HistoryPage = typeof HistoryPage.Type;
 export const AgentReadMethod = Schema.Literals([
+  "getHistory",
   "getPullRequests",
   "getMyJiraIssues",
   "getTeamActivity",
   "getReleaseSummary",
 ]);
 export type AgentReadMethod = typeof AgentReadMethod.Type;
-export const AgentReadCall = Schema.Struct({ method: AgentReadMethod, context: Settings });
+export const AgentReadCall = Schema.Union([
+  Schema.Struct({
+    method: Schema.Literals([
+      "getPullRequests",
+      "getMyJiraIssues",
+      "getTeamActivity",
+      "getReleaseSummary",
+    ]),
+    context: Settings,
+  }),
+  Schema.Struct({
+    method: Schema.Literal("getHistory"),
+    context: Settings,
+    input: HistoryPageInput,
+  }),
+]);
 export type AgentReadCall = typeof AgentReadCall.Type;
 export const AgentStatus = Schema.Struct({
   schemaVersion: Schema.Literal(1),

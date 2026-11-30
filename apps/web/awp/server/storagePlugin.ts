@@ -19,15 +19,20 @@ const decodeCall = Schema.decodeUnknownSync(StorageCall);
 const loopback = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const hosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const MAX_BODY = 1024 * 1024;
-function body(request: NodeHttp.IncomingMessage): Promise<string> {
+function body(request: NodeHttp.IncomingMessage, limit = MAX_BODY): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
     let overflow = false;
     request.on("data", (chunk: Buffer) => {
       bytes += chunk.length;
-      if (bytes > MAX_BODY) {
-        if (!overflow) reject(new Error("AWP request exceeds 1 MiB"));
+      if (bytes > limit) {
+        if (!overflow)
+          reject(
+            new Error(
+              `AWP request exceeds ${limit / 1024 / 1024} MiB; choose a smaller history interval`,
+            ),
+          );
         overflow = true;
       } else if (!overflow) chunks.push(chunk);
     });
@@ -94,7 +99,9 @@ export function storageMiddleware(storage: FileAwpStorage, agent?: GigacodeAgent
     };
     response.once("close", cancel);
     void (async () => {
-      const raw: unknown = JSON.parse(await body(request));
+      const raw: unknown = JSON.parse(
+        await body(request, path === "/api/awp/storage" ? 16 * MAX_BODY : MAX_BODY),
+      );
       controller.signal.throwIfAborted();
       if (path === "/api/awp/agent-status")
         return agent
@@ -134,6 +141,8 @@ export function storageMiddleware(storage: FileAwpStorage, agent?: GigacodeAgent
           return storage.initialize();
         case "listEvents":
           return storage.listEvents(input.scope);
+        case "listBackfills":
+          return storage.listBackfills(input.scope);
         case "listDailySnapshots":
           return storage.listDailySnapshots(input.scope);
         case "listReviews":

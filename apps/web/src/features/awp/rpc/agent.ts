@@ -23,7 +23,11 @@ export class HttpAgentTransport implements AgentTransport {
       );
     return this.localApi.call(
       "/api/awp/agent",
-      { method: request.method, context: request.context },
+      {
+        method: request.method,
+        context: request.context,
+        ...(request.method === "getHistory" ? { input: request.input } : {}),
+      },
       options?.signal,
       210_000,
     );

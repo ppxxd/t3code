@@ -2,19 +2,8 @@ import type { Settings, Snapshot } from "../domain";
 import { repositoryKey } from "../mapping";
 import type { Observation } from "./contracts";
 
-export const contextKey = (settings: Settings) =>
-  JSON.stringify([
-    settings.provider,
-    settings.repositories.map(repositoryKey).toSorted(),
-    settings.jiraUrl.replace(/\/$/, ""),
-    settings.jiraProjects.toSorted(),
-    settings.jiraBoards.toSorted(),
-    settings.gitLogin.toLowerCase(),
-    settings.jiraLogin,
-    settings.team
-      .map((p) => [p.id, p.name, p.gitLogin, p.jiraLogin, p.role])
-      .toSorted((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
-  ]);
+import { contextKey } from "@t3tools/shared/awpHistory";
+export { contextKey };
 const prIdentity = (repository: string, id: string) =>
   JSON.stringify([repositoryKey(repository), id]);
 

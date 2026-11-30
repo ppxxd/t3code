@@ -22,9 +22,9 @@ public final class AwpProjection {
         String action = fields[0];
         String scope = fields[1];
         String scopeId = digest(scope);
-        if (action.equals("events") || action.equals("reviews") || action.equals("daily")) {
-            String table = action.equals("events") ? "awp_event" : action.equals("reviews") ? "awp_review_artifact" : "awp_daily_snapshot";
-            String order = action.equals("daily") ? "snapshot_date" : "projection_order";
+        if (action.equals("events") || action.equals("reviews") || action.equals("daily") || action.equals("backfills")) {
+            String table = action.equals("events") ? "awp_event" : action.equals("reviews") ? "awp_review_artifact" : action.equals("daily") ? "awp_daily_snapshot" : "awp_backfill";
+            String order = action.equals("daily") ? "snapshot_date" : action.equals("backfills") ? "from_at" : "projection_order";
             var result = new ArrayList<String>();
             try (var query = db.prepareStatement("SELECT payload_json FROM " + table
                     + " WHERE scope_id = ? ORDER BY " + order)) {
@@ -43,6 +43,7 @@ public final class AwpProjection {
             execute(db, "DELETE FROM awp_event WHERE scope_id = ?", scopeId);
             execute(db, "DELETE FROM awp_review_artifact WHERE scope_id = ?", scopeId);
             execute(db, "DELETE FROM awp_daily_snapshot WHERE scope_id = ?", scopeId);
+            execute(db, "DELETE FROM awp_backfill WHERE scope_id = ?", scopeId);
             int index = 2;
             int eventCount = Integer.parseInt(fields[index++]);
             for (int order = 0; order < eventCount; order++) {
@@ -67,6 +68,12 @@ public final class AwpProjection {
                 String date = fields[index++], observed = fields[index++], sensitivity = fields[index++], payload = fields[index++];
                 execute(db, "INSERT INTO awp_daily_snapshot(scope_id,snapshot_date,observed_at,sensitivity,payload_json) VALUES (?,?,?,?,?)",
                         scopeId, java.time.LocalDate.parse(date), OffsetDateTime.parse(observed), sensitivity, payload);
+            }
+            int backfillCount = Integer.parseInt(fields[index++]);
+            for (int i = 0; i < backfillCount; i++) {
+                String from = fields[index++], to = fields[index++], payload = fields[index++];
+                execute(db, "INSERT INTO awp_backfill(scope_id,from_at,to_at,payload_json) VALUES (?,?,?,?)",
+                        scopeId, OffsetDateTime.parse(from), OffsetDateTime.parse(to), payload);
             }
             if (index != fields.length) throw new IllegalArgumentException("Unexpected projection fields");
             db.commit();

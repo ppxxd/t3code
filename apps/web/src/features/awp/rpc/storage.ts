@@ -3,6 +3,8 @@ import * as Schema from "effect/Schema";
 import {
   AwpEvent,
   DailySnapshot,
+  BackfillReceipt,
+  type HistoryImport,
   ReviewArtifact,
   StorageInfo,
   type AwpStorage,
@@ -13,6 +15,7 @@ import {
 import { AwpHttpClient } from "./localClient";
 const decodeInfo = Schema.decodeUnknownSync(StorageInfo);
 const decodeEvents = Schema.decodeUnknownSync(Schema.Array(AwpEvent));
+const decodeBackfills = Schema.decodeUnknownSync(Schema.Array(BackfillReceipt));
 const decodeDaily = Schema.decodeUnknownSync(Schema.Array(DailySnapshot));
 const decodeReviews = Schema.decodeUnknownSync(Schema.Array(ReviewArtifact));
 
@@ -29,6 +32,14 @@ export class HttpAwpStorage implements AwpStorage {
       "/api/awp/storage",
       { method: "mutate", mutation: { requestId: SecureRandom.uuidV4Unsafe(), command } },
       signal,
+    );
+  }
+  importHistory(batch: HistoryImport, signal?: AbortSignal) {
+    return this.mutate({ type: "importHistory", batch }, signal);
+  }
+  async listBackfills(scope: string) {
+    return decodeBackfills(
+      await this.localApi.call("/api/awp/storage", { method: "listBackfills", scope }),
     );
   }
   capture(observation: Observation, snapshot: DailySnapshot, signal?: AbortSignal) {

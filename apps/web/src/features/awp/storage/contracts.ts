@@ -1,6 +1,9 @@
 export {
   AwpEvent,
   DailySnapshot,
+  BackfillReceipt,
+  HistoryRange,
+  HistoryImport,
   Observation,
   ReviewArtifact,
   type AwpStorage,

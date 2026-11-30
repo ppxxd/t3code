@@ -34,6 +34,7 @@ describe("AWP refresh and persistence", () => {
   it("keeps raw snapshots in memory and restores compact local actions after reload", async () => {
     const storage = memoryStorage();
     const store = createAwpStore({
+      autoBackfill: false,
       settingsRepository: new BrowserSettingsRepository(storage),
       providerFactory: factory,
       now: () => now,
@@ -42,6 +43,7 @@ describe("AWP refresh and persistence", () => {
     const pr = store.getState().snapshot!.pullRequests[0]!;
     await store.getState().decide(pr, "approve", "Готово");
     const restored = createAwpStore({
+      autoBackfill: false,
       settingsRepository: new BrowserSettingsRepository(storage),
       providerFactory: factory,
       now: () => now,
@@ -54,7 +56,7 @@ describe("AWP refresh and persistence", () => {
     expect(restored.getState().receipts).toHaveLength(1);
   });
   it("retains the last successful snapshot on errors and recovers", async () => {
-    const store = createAwpStore({ providerFactory: factory, now: () => now });
+    const store = createAwpStore({ autoBackfill: false, providerFactory: factory, now: () => now });
     await store.getState().refresh();
     const snapshot = store.getState().snapshot;
     store.getState().saveSettings({ ...defaultSettings, mockFailure: true });
@@ -69,7 +71,7 @@ describe("AWP refresh and persistence", () => {
     expect(store.getState().historyLoading).toBe(false);
   });
   it("isolates Mock and MCP caches and restores the matching scope", async () => {
-    const store = createAwpStore({ providerFactory: factory, now: () => now });
+    const store = createAwpStore({ autoBackfill: false, providerFactory: factory, now: () => now });
     await store.getState().refresh();
     const mockSnapshot = store.getState().snapshot;
     store.getState().saveSettings({ ...defaultSettings, provider: "mcp" });
@@ -85,6 +87,7 @@ describe("AWP refresh and persistence", () => {
     const pending = Promise.withResolvers<readonly PullRequest[]>();
     const started = Promise.withResolvers<void>();
     const store = createAwpStore({
+      autoBackfill: false,
       storage: history,
       providerFactory: (settings, receipts) => {
         const provider = factory(settings, receipts);
@@ -107,6 +110,7 @@ describe("AWP refresh and persistence", () => {
   });
   it("handles malformed or unavailable local storage without crashing", async () => {
     const store = createAwpStore({
+      autoBackfill: false,
       settingsRepository: new BrowserSettingsRepository({
         getItem: () => "invalid-json",
         setItem: () => {
@@ -127,7 +131,12 @@ describe("AWP refresh and persistence", () => {
 
 it("expires L0 with an injected clock and isolates scoped actions", async () => {
   let clock = now;
-  const store = createAwpStore({ providerFactory: factory, now: () => clock, cacheTtlMs: 1000 });
+  const store = createAwpStore({
+    autoBackfill: false,
+    providerFactory: factory,
+    now: () => clock,
+    cacheTtlMs: 1000,
+  });
   await store.getState().refresh();
   const pr = store.getState().snapshot!.pullRequests[0]!;
   await store.getState().decide(pr, "approve", "approved");
@@ -155,6 +164,7 @@ it("initializes once before provider reads, retries startup failure, and preserv
     return initialize();
   };
   const store = createAwpStore({
+    autoBackfill: false,
     storage: history,
     providerFactory: (settings, receipts) => {
       reads++;
@@ -176,6 +186,7 @@ it("records only successful changed observations and saves compact review artifa
   const history = new MemoryAwpStorage();
   let state: PullRequest["state"] = "open";
   const store = createAwpStore({
+    autoBackfill: false,
     storage: history,
     now: () => now,
     providerFactory: (settings, receipts) => {
@@ -244,6 +255,7 @@ it("restores history before provider reads and keeps newer durable reviews over 
     pullRequests: [],
   });
   const store = createAwpStore({
+    autoBackfill: false,
     storage,
     settingsRepository: {
       load: () => ({ schemaVersion: 2, settings: defaultSettings, receipts: [], reviews: [old] }),
@@ -260,7 +272,12 @@ it("restores history before provider reads and keeps newer durable reviews over 
 it("captures daily totals on successful Refresh, skips failed reads and reloads history independently of live data", async () => {
   const storage = new MemoryAwpStorage();
   let clock = now;
-  const store = createAwpStore({ storage, providerFactory: factory, now: () => clock });
+  const store = createAwpStore({
+    autoBackfill: false,
+    storage,
+    providerFactory: factory,
+    now: () => clock,
+  });
   await store.getState().refresh();
   await store.getState().refresh();
   expect(store.getState().dailySnapshots).toHaveLength(1);
@@ -272,7 +289,7 @@ it("captures daily totals on successful Refresh, skips failed reads and reloads 
   clock += 24 * 60 * 60_000;
   await store.getState().refresh();
   expect(await storage.listDailySnapshots(contextKey(defaultSettings))).toHaveLength(2);
-  const restored = createAwpStore({ storage, providerFactory: factory });
+  const restored = createAwpStore({ autoBackfill: false, storage, providerFactory: factory });
   await restored.getState().initialize();
   expect(restored.getState().snapshot).toBeNull();
   expect(restored.getState().dailySnapshots[0]).toEqual(first);
@@ -280,4 +297,84 @@ it("captures daily totals on successful Refresh, skips failed reads and reloads 
   expect(restored.getState().dailySnapshots).toEqual([]);
   await restored.getState().loadHistory();
   expect(restored.getState().dailySnapshots).toEqual([]);
+});
+
+it("automatically backfills only uncovered completed days and retains live data on failed pagination", async () => {
+  const storage = new MemoryAwpStorage();
+  let calls = 0;
+  let fail = false;
+  const store = createAwpStore({
+    storage,
+    autoBackfill: true,
+    now: () => now,
+    providerFactory: (settings, receipts) => {
+      const provider = factory(settings, receipts);
+      const history = provider.getHistory.bind(provider);
+      provider.getHistory = async (input, options) => {
+        calls++;
+        if (fail) throw new Error("History unavailable");
+        return history(input, options);
+      };
+      return provider;
+    },
+  });
+  await store.getState().refresh();
+  expect(store.getState().backfillHistory).toHaveLength(1);
+  expect(store.getState().events.filter((e) => e.evidence)).toHaveLength(2);
+  const firstCalls = calls;
+  await store.getState().refresh();
+  expect(calls).toBe(firstCalls);
+  fail = true;
+  const requested = { from: "2026-10-01T00:00:00.000Z", to: "2026-10-10T00:00:00.000Z" };
+  expect(await store.getState().backfill(requested)).toBe(false);
+  expect(store.getState().snapshot).not.toBeNull();
+  expect(store.getState().backfillHistory).toHaveLength(1);
+  expect(store.getState().operation).toBeNull();
+  const unavailable = createAwpStore({
+    autoBackfill: true,
+    now: () => now,
+    providerFactory: (settings, receipts) => {
+      const provider = factory(settings, receipts);
+      provider.getHistory = async () => {
+        throw new Error("History unavailable");
+      };
+      return provider;
+    },
+  });
+  await unavailable.getState().refresh();
+  expect(unavailable.getState().snapshot).not.toBeNull();
+  expect(unavailable.getState().error).toBeNull();
+  expect(unavailable.getState().historyError).toContain("History unavailable");
+  expect(unavailable.getState().backfillHistory).toEqual([]);
+});
+
+it("cancels manual history retrieval before commit and preserves completed coverage", async () => {
+  const storage = new MemoryAwpStorage();
+  const started = Promise.withResolvers<void>(),
+    gate = Promise.withResolvers<void>();
+  const store = createAwpStore({
+    storage,
+    autoBackfill: false,
+    now: () => now,
+    providerFactory: (settings, receipts) => {
+      const provider = factory(settings, receipts);
+      const history = provider.getHistory.bind(provider);
+      provider.getHistory = async (input, options) => {
+        started.resolve();
+        await gate.promise;
+        return history(input, options);
+      };
+      return provider;
+    },
+  });
+  const pending = store
+    .getState()
+    .backfill({ from: "2026-11-01T00:00:00.000Z", to: "2026-11-28T00:00:00.000Z" });
+  await started.promise;
+  store.getState().cancelBackfill();
+  gate.resolve();
+  expect(await pending).toBe(false);
+  expect(await storage.listBackfills(contextKey(defaultSettings))).toEqual([]);
+  expect(await storage.listEvents(contextKey(defaultSettings))).toEqual([]);
+  expect(store.getState().operation).toBeNull();
 });

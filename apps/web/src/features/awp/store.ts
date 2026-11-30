@@ -20,8 +20,16 @@ import {
 } from "./storage/browser";
 import { HttpAgentTransport } from "./rpc/agent";
 import { HttpAwpStorage } from "./rpc/storage";
-import type { AwpEvent, AwpStorage, ReviewArtifact, DailySnapshot } from "./storage/contracts";
+import type {
+  AwpEvent,
+  AwpStorage,
+  ReviewArtifact,
+  DailySnapshot,
+  BackfillReceipt,
+  HistoryRange,
+} from "./storage/contracts";
 import { MemoryAwpStorage } from "./storage/memory";
+import { readHistory, historyImport, missingHistory } from "@t3tools/shared/awpHistory";
 import { dailySnapshot } from "./storage/dailySnapshot";
 import { contextKey, observation } from "./storage/observation";
 import type { DataProvider } from "./providers/contracts";
@@ -38,6 +46,7 @@ interface AwpStoreOptions {
   readonly providerFactory?: ProviderFactory;
   readonly now?: () => number;
   readonly cacheTtlMs?: number;
+  readonly autoBackfill?: boolean;
 }
 const message = (cause: unknown) =>
   cause instanceof Error ? cause.message : "Не удалось получить данные. Повторите попытку.";
@@ -52,6 +61,8 @@ interface AwpState {
   durable: boolean;
   events: readonly AwpEvent[];
   dailySnapshots: readonly DailySnapshot[];
+  backfillHistory: readonly BackfillReceipt[];
+  backfillLoading: boolean;
   historyLoading: boolean;
   historyError: string | null;
   reviewHistory: readonly ReviewArtifact[];
@@ -66,6 +77,8 @@ interface AwpState {
   loadHistory(): Promise<void>;
   checkCache(): void;
   refresh(): Promise<void>;
+  backfill(range: HistoryRange): Promise<boolean>;
+  cancelBackfill(): void;
   saveSettings(settings: Settings): void;
   runReview(pr: PullRequest): Promise<boolean>;
   decide(pr: PullRequest, decision: ReviewDecision, body: string): Promise<boolean>;
@@ -77,6 +90,7 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
     storage = new MemoryAwpStorage(),
     now = Date.now,
     cacheTtlMs = 5 * 60_000,
+    autoBackfill = true,
     providerFactory: factory = (s, receipts) =>
       s.provider === "mock"
         ? new MockProvider(s, receipts)
@@ -206,6 +220,8 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
       durable: false,
       events: [],
       dailySnapshots: [],
+      backfillHistory: [],
+      backfillLoading: false,
       historyLoading: false,
       historyError: null,
       receipts: initial.receipts
@@ -232,10 +248,11 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
             }
           }
           const scope = contextKey(get().settings);
-          const [reviews, events, dailySnapshots] = await Promise.all([
+          const [reviews, events, dailySnapshots, backfillHistory] = await Promise.all([
             storage.listReviews(scope),
             storage.listEvents(scope),
             storage.listDailySnapshots(scope),
+            storage.listBackfills(scope),
           ]);
           const merged = new Map(
             get().reviewHistory.map((r) => [JSON.stringify([r.scope, r.id]), r]),
@@ -244,6 +261,8 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
             merged.set(JSON.stringify([review.scope, review.id]), review);
           set({
             storageReady: true,
+            backfillHistory:
+              scope === contextKey(get().settings) ? backfillHistory : get().backfillHistory,
             dailySnapshots:
               scope === contextKey(get().settings) ? dailySnapshots : get().dailySnapshots,
             events: scope === contextKey(get().settings) ? events : get().events,
@@ -269,15 +288,17 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         set({ historyLoading: true, historyError: null });
         try {
           await get().initialize();
-          const [events, reviews, dailySnapshots] = await Promise.all([
+          const [events, reviews, dailySnapshots, backfillHistory] = await Promise.all([
             storage.listEvents(scope),
             storage.listReviews(scope),
             storage.listDailySnapshots(scope),
+            storage.listBackfills(scope),
           ]);
           if (token !== generation) return;
           set({
             events,
             dailySnapshots,
+            backfillHistory,
             reviewHistory: [...get().reviewHistory.filter((r) => r.scope !== scope), ...reviews],
           });
         } catch (cause) {
@@ -296,7 +317,13 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         pending = new AbortController();
         const signal = pending.signal;
         const { settings, receipts } = get();
-        set({ loading: true, historyLoading: false, error: null, notice: null });
+        set({
+          loading: true,
+          historyLoading: false,
+          error: null,
+          notice: null,
+          historyError: null,
+        });
         try {
           await get().initialize();
           if (token !== generation || signal.aborted) return;
@@ -332,6 +359,38 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
             ...get().cache.filter((c) => c.key !== contextKey(settings)),
           ].slice(0, 4);
           set({ snapshot, cache, expiresAt, stale: false, events, dailySnapshots });
+          if (autoBackfill) {
+            set({ backfillLoading: true });
+            try {
+              const to = Math.floor(now() / 86_400_000) * 86_400_000;
+              const range = {
+                from: new Date(to - 30 * 86_400_000).toISOString(),
+                to: new Date(to).toISOString(),
+              };
+              const scope = contextKey(settings);
+              const saved = await storage.listBackfills(scope);
+              for (const gap of missingHistory(range, saved)) {
+                const facts = await readHistory(
+                  settings,
+                  gap,
+                  (input) => provider.getHistory(input, { signal }),
+                  signal,
+                );
+                const batch = historyImport(settings, gap, facts, new Date(now()).toISOString());
+                await storage.importHistory(batch, signal);
+              }
+              const [restoredEvents, backfillHistory] = await Promise.all([
+                storage.listEvents(scope),
+                storage.listBackfills(scope),
+              ]);
+              if (token === generation && !signal.aborted)
+                set({ events: restoredEvents, backfillHistory });
+            } catch (cause) {
+              if (token === generation && !signal.aborted) set({ historyError: message(cause) });
+            } finally {
+              if (token === generation) set({ backfillLoading: false });
+            }
+          }
         } catch (cause) {
           if (token === generation && !signal.aborted) {
             pending?.abort();
@@ -344,6 +403,37 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
           }
         }
       },
+      backfill(range) {
+        const settings = get().settings;
+        return action(
+          "Восстановление истории",
+          (provider, signal) => {
+            if (Date.parse(range.to) > now())
+              throw new Error("Конечная дата истории находится в будущем.");
+            return readHistory(
+              settings,
+              range,
+              (input) => provider.getHistory(input, { signal }),
+              signal,
+            );
+          },
+          async (facts, signal) => {
+            await storage.importHistory(
+              historyImport(settings, range, facts, new Date(now()).toISOString()),
+              signal,
+            );
+            const scope = contextKey(settings);
+            const [events, backfillHistory] = await Promise.all([
+              storage.listEvents(scope),
+              storage.listBackfills(scope),
+            ]);
+            return { events, backfillHistory, historyError: null };
+          },
+        );
+      },
+      cancelBackfill() {
+        if (get().operation === "Восстановление истории" || get().backfillLoading) pending?.abort();
+      },
       saveSettings(raw) {
         const settings = decodeSettings(raw);
         generation++;
@@ -355,6 +445,8 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
           settings,
           events: [],
           dailySnapshots: [],
+          backfillHistory: [],
+          backfillLoading: false,
           historyError: null,
           historyLoading: false,
           snapshot: cached?.snapshot ?? null,
