@@ -127,6 +127,50 @@ async function setup() {
       assessment: "External calls stay behind the adapter.",
     },
   ];
+  const coverage = pr.files.map((file) => ({
+    path: file.path,
+    status: "reviewed",
+    evidence: "Read the complete diff and affected request path.",
+    scenarios: ["deadline"],
+  }));
+  const plan = {
+    status: "complete",
+    skills: [],
+    scenarios: [
+      {
+        id: "deadline",
+        description: "Bound failed requests",
+        paths: pr.files.map((file) => file.path),
+        roles: ["behavior"],
+      },
+    ],
+    checks: [
+      {
+        id: "retry-test",
+        name: "Retry deadline test",
+        command: "node --test tests/retry.test.js",
+        reason: "Retry behavior changed",
+        required: true,
+      },
+    ],
+    limitations: [],
+  };
+  const testEvidence = {
+    status: "complete",
+    results: [
+      {
+        id: "retry-test",
+        status: "passed",
+        kind: "ci",
+        snapshot: pr.headSha,
+        command: plan.checks[0]!.command,
+        source: `${pr.url}/checks/1`,
+        exitCode: -1,
+        summary: "CI retry test passed.",
+      },
+    ],
+    limitations: [],
+  };
   const mode = { stale: false, invalidLine: false, partial: false, closed: false };
   const calls: { method: string; step?: string | undefined; allowed: string }[] = [];
   const agent = new GigacodeAgent(
@@ -151,6 +195,8 @@ async function setup() {
         };
       else if (step === "mcp-discovery") data = discovery;
       else if (step === "pr-scope") data = scope;
+      else if (step === "review-plan") data = plan;
+      else if (step === "test-evidence") data = testEvidence;
       else if (step === "check-pr-head")
         data = {
           status: mode.stale ? "changed" : "same",
@@ -169,6 +215,7 @@ async function setup() {
           status: mode.partial ? "partial" : "complete",
           findings: step === "review-security" ? [finding] : [],
           checks: ["Read source"],
+          coverage,
           ...(step === "review-design" ? { patterns } : {}),
           limitations: mode.partial ? ["Limited context"] : [],
         };
@@ -253,6 +300,12 @@ it("runs Google Review through HTTP, verifies escaped HTML, persists the full re
     expect(html).toContain(env.pr.headSha);
     expect(html).toContain("Соответствие паттернам");
     expect(html).toContain("Adapter — соответствует");
+    expect(html).toContain("План ревью и навыки");
+    expect(html).toContain("Покрытие файлов и сценариев");
+    expect(html).toContain("CI retry test passed.");
+    expect(env.calls.findIndex((call) => call.step === "review-plan")).toBeLessThan(
+      env.calls.findIndex((call) => call.step === "review-security"),
+    );
     const url = origin + "/api/awp/reports/" + report.reportId;
     expect((await fetch(url)).status).toBe(401);
     const session = await fetch(origin + "/api/awp/session", { headers: { "x-awp-client": "1" } });
