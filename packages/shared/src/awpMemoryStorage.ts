@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import {
+  PublicationRecord,
   AwpEvent,
   Observation,
   ReviewArtifact,
@@ -13,6 +14,7 @@ import {
   type StorageInfo,
 } from "@t3tools/contracts/awp";
 
+const decodePublication = Schema.decodeSync(PublicationRecord);
 const decodeEvent = Schema.decodeUnknownSync(AwpEvent);
 const decodeObservation = Schema.decodeUnknownSync(Observation);
 const decodeEvents = Schema.decodeUnknownSync(Schema.Array(AwpEvent));
@@ -32,6 +34,7 @@ export class MemoryAwpStorage implements AwpStorage {
   private version = 0;
   private stateRevision = 0;
   private events = new Map<string, AwpEvent>();
+  private readonly publications = new Map<string, PublicationRecord>();
   private readonly reviews = new Map<string, ReviewArtifact>();
   private readonly backfills = new Map<string, BackfillReceipt>();
   private daily = new Map<string, DailySnapshot>();
@@ -43,6 +46,7 @@ export class MemoryAwpStorage implements AwpStorage {
   fork() {
     const copy = new MemoryAwpStorage();
     copy.version = this.version;
+    for (const [key, value] of this.publications) copy.publications.set(key, value);
     copy.stateRevision = this.stateRevision;
     for (const [key, value] of this.backfills) copy.backfills.set(key, value);
     for (const [key, value] of this.daily) copy.daily.set(key, value);
@@ -239,6 +243,36 @@ export class MemoryAwpStorage implements AwpStorage {
   async listEvents(scope: string) {
     this.ready();
     return structuredClone([...this.events.values()].filter((e) => e.scope === scope));
+  }
+  async savePublication(raw: PublicationRecord) {
+    this.ready();
+    const record = decodePublication(raw);
+    const prior = this.publications.get(record.key);
+    if (JSON.stringify(prior) === JSON.stringify(record)) return;
+    if (record.state === "confirmed" && (!record.nativeId || !record.url || !record.occurredAt))
+      throw new Error("Unconfirmed AWP publication receipt");
+    if (
+      prior &&
+      (prior.state === "confirmed" ||
+        record.state !== "confirmed" ||
+        JSON.stringify({ ...prior, state: "attempted" }) !==
+          JSON.stringify({
+            ...record,
+            state: "attempted",
+            nativeId: undefined,
+            url: undefined,
+            occurredAt: undefined,
+          }))
+    )
+      throw new Error("Conflicting AWP publication record");
+    this.publications.set(record.key, record);
+    this.stateRevision++;
+  }
+  async listPublications(scope?: string) {
+    this.ready();
+    return structuredClone(
+      [...this.publications.values()].filter((r) => scope === undefined || r.scope === scope),
+    );
   }
   async saveReview(raw: ReviewArtifact, signal?: AbortSignal) {
     this.ready(signal);

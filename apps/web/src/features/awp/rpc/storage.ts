@@ -1,6 +1,7 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import {
+  PublicationRecord,
   AwpEvent,
   DailySnapshot,
   BackfillReceipt,
@@ -13,6 +14,7 @@ import {
 } from "@t3tools/contracts/awp";
 
 import { AwpHttpClient } from "./localClient";
+const decodePublications = Schema.decodeUnknownSync(Schema.Array(PublicationRecord));
 const decodeInfo = Schema.decodeUnknownSync(StorageInfo);
 const decodeEvents = Schema.decodeUnknownSync(Schema.Array(AwpEvent));
 const decodeBackfills = Schema.decodeUnknownSync(Schema.Array(BackfillReceipt));
@@ -23,6 +25,15 @@ export class HttpAwpStorage implements AwpStorage {
   private readonly localApi: AwpHttpClient;
   constructor(fetcher?: typeof fetch) {
     this.localApi = new AwpHttpClient(fetcher);
+  }
+  async listPublications(scope?: string) {
+    if (scope === undefined) throw new Error("Unscoped publication queries are server-only");
+    return decodePublications(
+      await this.localApi.call("/api/awp/storage", { method: "listPublications", scope }),
+    );
+  }
+  savePublication(_record: PublicationRecord): Promise<void> {
+    return Promise.reject(new Error("Publication records are server-owned"));
   }
   async initialize() {
     return decodeInfo(await this.localApi.call("/api/awp/storage", { method: "initialize" }));

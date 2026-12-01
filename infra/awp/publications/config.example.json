@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "provider": "github",
+  "repositories": ["https://github.com/acme/app"],
+  "login": "reviewer",
+  "server": {
+    "url": "https://api.githubcopilot.com/mcp/",
+    "headers": { "Authorization": "Bearer REPLACE_IN_PRIVATE_SERVER_CONFIG" }
+  }
+}

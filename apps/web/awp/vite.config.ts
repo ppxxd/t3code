@@ -17,6 +17,7 @@ export default defineConfig({
   },
   preview: { host: "127.0.0.1", port: 4311, strictPort: true },
   build: { outDir: "../dist/awp", emptyOutDir: true },
+  optimizeDeps: { include: ["@base-ui/react/alert-dialog"] },
   test: {
     projects: [
       {

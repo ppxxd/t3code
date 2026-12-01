@@ -4,6 +4,8 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import {
   type ActionReceipt,
+  type PublicationPreview,
+  type PublicationInput,
   type ReviewReport,
   Settings,
   Snapshot,
@@ -20,6 +22,8 @@ import {
 } from "./storage/browser";
 import { HttpAgentTransport } from "./rpc/agent";
 import { HttpCodeReviewTool } from "./rpc/review";
+import type { PublicationRecord } from "@t3tools/contracts/awp";
+import { HttpPublicationTool, type PublicationTool } from "./rpc/publications";
 import { HttpAwpStorage } from "./rpc/storage";
 import type {
   AwpEvent,
@@ -42,6 +46,7 @@ const decodeSettings = Schema.decodeSync(Settings);
 type ProviderFactory = (settings: Settings, receipts: readonly ActionReceipt[]) => DataProvider;
 type CacheEntry = { readonly key: string; readonly snapshot: Snapshot; readonly expiresAt: number };
 interface AwpStoreOptions {
+  readonly publicationTool?: PublicationTool;
   readonly settingsRepository?: SettingsRepository | undefined;
   readonly storage?: AwpStorage;
   readonly providerFactory?: ProviderFactory;
@@ -49,6 +54,24 @@ interface AwpStoreOptions {
   readonly cacheTtlMs?: number;
   readonly autoBackfill?: boolean;
 }
+const publicationReceipts = (publications: readonly PublicationRecord[]): ActionReceipt[] =>
+  publications.flatMap((r) =>
+    r.state === "confirmed" && r.nativeId && r.url && r.occurredAt
+      ? [
+          {
+            id: r.url,
+            prId: r.prId,
+            headSha: r.headSha,
+            kind: r.kind,
+            body: "",
+            inline: null,
+            createdAt: r.occurredAt,
+            source: "mcp",
+            url: r.url,
+          },
+        ]
+      : [],
+  );
 const message = (cause: unknown) =>
   cause instanceof Error ? cause.message : "Не удалось получить данные. Повторите попытку.";
 
@@ -69,6 +92,9 @@ interface AwpState {
   reviewHistory: readonly ReviewArtifact[];
   receipts: readonly ActionReceipt[];
   reports: readonly ReviewReport[];
+  publication: PublicationPreview | null;
+  cancelPublication(): void;
+  confirmPublication(): Promise<boolean>;
   loading: boolean;
   operation: string | null;
   error: string | null;
@@ -89,6 +115,7 @@ interface AwpState {
 export function createAwpStore(options: AwpStoreOptions = {}) {
   const {
     settingsRepository,
+    publicationTool = new HttpPublicationTool(),
     storage = new MemoryAwpStorage(),
     now = Date.now,
     cacheTtlMs = 5 * 60_000,
@@ -153,9 +180,11 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         set({
           ...applied,
           notice:
-            settings.provider === "mock"
-              ? `${label}: сохранено локально в Mock. Внешние системы не изменялись.`
-              : `${label}: подтверждено провайдером.`,
+            label === "Подготовка публикации"
+              ? "Действие подготовлено. Проверьте текст и подтвердите отправку."
+              : settings.provider === "mock"
+                ? `${label}: сохранено локально в Mock. Внешние системы не изменялись.`
+                : `${label}: подтверждено провайдером.`,
         });
         persist();
         return true;
@@ -171,6 +200,7 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
     }
     function applyReceipt(receipt: ActionReceipt): Partial<AwpState> {
       const state = get();
+      if (state.receipts.some((r) => r.id === receipt.id && r.source === receipt.source)) return {};
       const updatePR = (pr: PullRequest): PullRequest =>
         pr.id !== receipt.prId || pr.headSha !== receipt.headSha
           ? pr
@@ -212,6 +242,25 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
           : state.cache,
       };
     }
+    function preparePublication(pr: PullRequest, kind: PublicationInput["kind"], body: string) {
+      return action(
+        "Подготовка публикации",
+        (_provider, signal) =>
+          publicationTool.prepare(
+            get().settings,
+            {
+              prId: pr.id,
+              repositoryUrl: pr.repositoryUrl,
+              number: pr.number,
+              headSha: pr.headSha,
+              kind,
+              body,
+            },
+            signal,
+          ),
+        (publication) => ({ publication }),
+      );
+    }
     return {
       settings: initial.settings,
       cache: [],
@@ -230,6 +279,7 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         .filter((r) => r.scope === contextKey(initial.settings))
         .map((r) => r.receipt),
       reports: [],
+      publication: null,
       reviewHistory: initial.reviews,
       loading: false,
       operation: null,
@@ -250,6 +300,8 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
             }
           }
           const scope = contextKey(get().settings);
+          const publications = await storage.listPublications(scope);
+          const nativeReceipts = publicationReceipts(publications);
           const [reviews, events, dailySnapshots, backfillHistory] = await Promise.all([
             storage.listReviews(scope),
             storage.listEvents(scope),
@@ -263,6 +315,14 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
             merged.set(JSON.stringify([review.scope, review.id]), review);
           set({
             storageReady: true,
+            receipts:
+              scope === contextKey(get().settings)
+                ? [
+                    ...new Map(
+                      [...get().receipts, ...nativeReceipts].map((r) => [`${r.source}:${r.id}`, r]),
+                    ).values(),
+                  ]
+                : get().receipts,
             backfillHistory:
               scope === contextKey(get().settings) ? backfillHistory : get().backfillHistory,
             dailySnapshots:
@@ -294,14 +354,24 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         set({ historyLoading: true, historyError: null });
         try {
           await get().initialize();
-          const [events, reviews, dailySnapshots, backfillHistory] = await Promise.all([
-            storage.listEvents(scope),
-            storage.listReviews(scope),
-            storage.listDailySnapshots(scope),
-            storage.listBackfills(scope),
-          ]);
+          const [events, reviews, dailySnapshots, backfillHistory, publications] =
+            await Promise.all([
+              storage.listEvents(scope),
+              storage.listReviews(scope),
+              storage.listDailySnapshots(scope),
+              storage.listBackfills(scope),
+              storage.listPublications(scope),
+            ]);
           if (token !== generation) return;
           set({
+            receipts: [
+              ...new Map(
+                [...get().receipts, ...publicationReceipts(publications)].map((r) => [
+                  `${r.source}:${r.id}`,
+                  r,
+                ]),
+              ).values(),
+            ],
             events,
             dailySnapshots,
             backfillHistory,
@@ -319,6 +389,7 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
       },
       async refresh() {
         if (get().loading || get().operation) return;
+        set({ publication: null });
         const token = ++generation;
         pending?.abort();
         pending = new AbortController();
@@ -442,6 +513,7 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         if (get().operation === "Восстановление истории" || get().backfillLoading) pending?.abort();
       },
       saveSettings(raw) {
+        set({ publication: null });
         const settings = decodeSettings(raw);
         generation++;
         pending?.abort();
@@ -514,7 +586,32 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
       cancelReview() {
         if (get().operation === "Code Review") pending?.abort();
       },
+      cancelPublication() {
+        if (!get().operation) set({ publication: null });
+      },
+      confirmPublication() {
+        const preview = get().publication;
+        if (!preview) return Promise.resolve(false);
+        return action(
+          "Публикация",
+          (_p, signal) => publicationTool.confirm(preview.token, signal),
+          (receipt) => {
+            if (
+              receipt.source !== "mcp" ||
+              receipt.prId !== preview.input.prId ||
+              receipt.headSha !== preview.input.headSha ||
+              receipt.kind !== preview.input.kind ||
+              receipt.inline !== null ||
+              !receipt.url
+            )
+              throw new Error("Квитанция не соответствует подтверждённому действию.");
+            return { ...applyReceipt(receipt), publication: null };
+          },
+        );
+      },
       decide(pr, decision, body) {
+        if (get().settings.provider === "mcp")
+          return preparePublication(pr, decision, body).then(() => false);
         return action(
           decision === "approve" ? "Approve" : "Request changes",
           (p, signal) =>
@@ -523,6 +620,18 @@ export function createAwpStore(options: AwpStoreOptions = {}) {
         );
       },
       comment(input) {
+        if (get().settings.provider === "mcp") {
+          if (input.inline) {
+            set({ error: "Публикация inline через MCP пока недоступна." });
+            return Promise.resolve(false);
+          }
+          const pr = get().snapshot?.pullRequests.find(
+            (r) => r.id === input.prId && r.headSha === input.headSha,
+          );
+          return pr
+            ? preparePublication(pr, "comment", input.body).then(() => false)
+            : Promise.resolve(false);
+        }
         return action(
           input.inline ? "Inline-комментарий" : "Комментарий",
           (p, signal) => p.commentOnPR(input, { signal }),

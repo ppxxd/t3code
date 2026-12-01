@@ -168,7 +168,7 @@ function Shell() {
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <Badge variant={state.settings.provider === "mock" ? "secondary" : "info"} size="lg">
-              {state.settings.provider === "mock" ? "Mock data" : "MCP · только чтение"}
+              {state.settings.provider === "mock" ? "Mock data" : "MCP · GigaCode"}
             </Badge>
             <span role="status" className="text-xs tabular-nums text-muted-foreground">
               {state.loading

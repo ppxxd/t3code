@@ -7,6 +7,7 @@ import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 import { MemoryAwpStorage } from "@t3tools/shared/awpMemoryStorage";
 import {
+  type PublicationRecord,
   StorageCommand,
   StorageMutation,
   type AwpStorage,
@@ -20,13 +21,15 @@ import {
 import type { HistoryProjection } from "./h2Projection";
 
 const scopesOf = (command: StorageCommand): string[] =>
-  command.type === "importHistory"
-    ? [command.batch.scope]
-    : command.type === "observe" || command.type === "capture"
-      ? [command.observation.scope]
-      : command.type === "saveReview"
-        ? [command.artifact.scope]
-        : [...new Set(command.events.map((event) => event.scope))];
+  command.type === "savePublication"
+    ? []
+    : command.type === "importHistory"
+      ? [command.batch.scope]
+      : command.type === "observe" || command.type === "capture"
+        ? [command.observation.scope]
+        : command.type === "saveReview"
+          ? [command.artifact.scope]
+          : [...new Set(command.events.map((event) => event.scope))];
 
 const Entry = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -52,6 +55,8 @@ const missing = (cause: unknown) =>
 
 async function apply(storage: MemoryAwpStorage, command: StorageCommand, signal?: AbortSignal) {
   switch (command.type) {
+    case "savePublication":
+      return storage.savePublication(command.record);
     case "importHistory":
       return storage.importHistory(command.batch, signal);
     case "capture":
@@ -328,6 +333,15 @@ export class FileAwpStorage implements AwpStorage {
       { requestId: NodeCrypto.randomUUID(), command: { type: "appendEvents", events } },
       signal,
     );
+  }
+  savePublication(record: PublicationRecord) {
+    return this.mutate({
+      requestId: NodeCrypto.randomUUID(),
+      command: { type: "savePublication", record },
+    });
+  }
+  listPublications(scope?: string) {
+    return this.serial(() => this.memory.listPublications(scope));
   }
   saveReview(artifact: ReviewArtifact, signal?: AbortSignal) {
     return this.mutate(

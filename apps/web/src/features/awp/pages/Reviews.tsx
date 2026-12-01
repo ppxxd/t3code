@@ -7,6 +7,7 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
+import { AlertDialog } from "@base-ui/react/alert-dialog";
 import type { PullRequest, ReviewFinding } from "../domain";
 import { ageDays } from "../mapping";
 import { useAwpStore } from "../store";
@@ -100,7 +101,8 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
   );
   const busy = Boolean(state.operation || state.loading);
   const readOnly = state.settings.provider === "mcp";
-  const disabled = busy || pr.state !== "open" || readOnly;
+  const disabled = busy || Boolean(state.publication) || pr.state !== "open";
+  const inlineDisabled = disabled || readOnly;
   async function sendComment() {
     if (await state.comment({ prId: pr.id, headSha: pr.headSha, body: body.trim(), inline })) {
       setBody("");
@@ -114,8 +116,8 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
           role="status"
           className="rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground"
         >
-          Для MCP доступны просмотр PR, диффа и серверный Google Review. Публикация решений и
-          комментариев пока недоступна.
+          Google Review готовит отчёт без публикации. Решения и общие комментарии отправляются
+          только после отдельного подтверждения. Inline пока доступен только в Mock.
         </p>
       )}
       <section className="rounded-xl border border-border bg-card p-5">
@@ -197,7 +199,7 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
                           variant="ghost"
                           size="icon-micro"
                           aria-label={`Комментарий к ${file.path}:${line.newLine}`}
-                          disabled={disabled}
+                          disabled={inlineDisabled}
                           onClick={() =>
                             setInline({ file: file.path, line: line.newLine!, side: "RIGHT" })
                           }
@@ -337,7 +339,7 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={disabled || sent}
+                        disabled={inlineDisabled || sent}
                         onClick={() =>
                           void state.comment({
                             prId: pr.id,
@@ -364,12 +366,67 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
           </EmptyState>
         )}
       </Panel>
+      <AlertDialog.Root
+        open={Boolean(state.publication)}
+        onOpenChange={(open) => {
+          if (!open) state.cancelPublication();
+        }}
+      >
+        <AlertDialog.Portal>
+          <AlertDialog.Backdrop className="fixed inset-0 z-50 bg-black/60" />
+          <AlertDialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <AlertDialog.Popup className="relative max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-xl border border-border bg-card p-6 text-foreground shadow-xl">
+              <AlertDialog.Title className="text-lg font-semibold">
+                Подтвердить публикацию
+              </AlertDialog.Title>
+              <AlertDialog.Description className="mt-2 text-sm text-muted-foreground">
+                Это действие изменит PR во внешнем GitHub. Проверьте адрес, учетную запись и
+                окончательный текст.
+              </AlertDialog.Description>
+              {state.publication && (
+                <div className="my-4 space-y-3 break-all text-sm">
+                  <ExternalLink href={state.publication.url}>{state.publication.url}</ExternalLink>
+                  <p>
+                    {state.publication.input.kind} · {state.publication.actor}
+                  </p>
+                  <p className="font-mono text-xs">HEAD {state.publication.input.headSha}</p>
+                  <p className="font-mono text-xs">BASE {state.publication.baseSha}</p>
+                  <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-muted/40 p-3">
+                    {state.publication.input.body}
+                  </pre>
+                </div>
+              )}
+              {state.error && (
+                <p role="alert" className="my-3 text-sm text-destructive">
+                  {state.error}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" disabled={busy} onClick={state.cancelPublication}>
+                  Отмена
+                </Button>
+                <Button
+                  disabled={busy}
+                  onClick={async () => {
+                    if (await state.confirmPublication()) {
+                      setBody("");
+                      setInline(null);
+                    }
+                  }}
+                >
+                  {busy ? "Ожидаем квитанцию…" : "Подтвердить и отправить"}
+                </Button>
+              </div>
+            </AlertDialog.Popup>
+          </AlertDialog.Viewport>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
       <Panel title="Решение и комментарии">
         <div className="p-5">
           <p className="mb-3 text-sm text-muted-foreground">
             {state.settings.provider === "mock"
               ? "Действия сохраняются локально. PR во внешнем Git-хостинге не изменяется."
-              : "Публикация решений и комментариев для MCP пока недоступна."}
+              : "Сначала подготовьте действие, проверьте текст и SHA, затем подтвердите отправку в GitHub."}
           </p>
           {pr.state !== "open" && (
             <p className="mb-3 text-sm text-warning-foreground">
@@ -440,6 +497,7 @@ function ReviewDetail({ pr }: { pr: PullRequest }) {
                     {new Date(r.createdAt).toLocaleString("ru-RU")} · {r.source}
                   </span>
                 </div>
+                {r.url && <ExternalLink href={r.url}>Открыть в GitHub</ExternalLink>}
                 {r.body && <p className="whitespace-pre-line text-muted-foreground">{r.body}</p>}
               </div>
             ))}

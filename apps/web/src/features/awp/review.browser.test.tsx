@@ -4,7 +4,7 @@ import { awpStore } from "./store";
 import { defaultSettings, createFixtures } from "./fixtures";
 import { Reviews } from "./pages/Reviews";
 import { MockCodeReviewTool } from "./providers/codeReview";
-it("runs read-only MCP review from the card while keeping publication disabled and showing incomplete coverage", async () => {
+it("runs read-only MCP review from the card while allowing preparation and keeping inline publication disabled and showing incomplete coverage", async () => {
   const previous = awpStore.getState();
   using _restore = { [Symbol.dispose]: () => awpStore.setState(previous, true) };
   const fixtures = createFixtures(defaultSettings, Date.parse("2026-11-30T12:00:00Z"));
@@ -47,7 +47,7 @@ it("runs read-only MCP review from the card while keeping publication disabled a
   await expect
     .element(screen.getByRole("link", { name: "Полный HTML-отчёт" }))
     .toHaveAttribute("href", "/api/awp/reports/" + report.reportId);
-  await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
   await expect
     .element(screen.getByRole("button", { name: "Принять и добавить inline", exact: true }).first())
     .toBeDisabled();

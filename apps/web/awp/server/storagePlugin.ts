@@ -6,6 +6,8 @@ import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
 import { AgentReadCall, AgentReadMethod, ProviderError } from "@t3tools/contracts/awpData";
 import { GigacodeAgent } from "./gigacodeAgent";
+import { PublicationCall } from "@t3tools/contracts/awpData";
+import { Publications } from "./publications";
 import { ReviewCall } from "@t3tools/contracts/awpData";
 import { GoogleReview } from "./googleReview";
 import { ReviewReports } from "./reviewReports";
@@ -14,6 +16,7 @@ import type { Plugin, ViteDevServer, PreviewServer } from "vite-plus";
 import { FileAwpStorage } from "./fileStorage";
 import { H2Projection } from "./h2Projection";
 
+const decodePublicationCall = Schema.decodeUnknownSync(PublicationCall);
 const isProviderError = Schema.is(ProviderError);
 const isAgentReadMethod = Schema.is(AgentReadMethod);
 const decodeMethod = Schema.decodeUnknownSync(Schema.Struct({ method: Schema.String }));
@@ -51,6 +54,7 @@ export function storageMiddleware(
   storage: FileAwpStorage,
   agent?: GigacodeAgent,
   review?: GoogleReview,
+  publications?: Publications,
 ) {
   const token = NodeCrypto.randomBytes(32).toString("hex");
   return (
@@ -69,6 +73,7 @@ export function storageMiddleware(
         "/api/awp/agent",
         "/api/awp/agent-status",
         "/api/awp/review",
+        "/api/awp/publications",
       ].includes(path ?? "") &&
       reportId === null
     )
@@ -148,6 +153,14 @@ export function storageMiddleware(
         await body(request, path === "/api/awp/storage" ? 16 * MAX_BODY : MAX_BODY),
       );
       controller.signal.throwIfAborted();
+      if (path === "/api/awp/publications") {
+        if (!publications)
+          throw new ProviderError({ code: "NOT_CONFIGURED", message: "Публикация не настроена." });
+        const call = decodePublicationCall(raw);
+        return call.method === "prepare"
+          ? publications.prepare(call.context, call.input, controller.signal)
+          : publications.confirm(call.token, controller.signal);
+      }
       if (path === "/api/awp/review") {
         if (!review)
           throw new ProviderError({
@@ -191,6 +204,8 @@ export function storageMiddleware(
       }
       const input = decodeCall(raw);
       switch (input.method) {
+        case "listPublications":
+          return storage.listPublications(input.scope);
         case "initialize":
           return storage.initialize();
         case "listEvents":
@@ -202,6 +217,11 @@ export function storageMiddleware(
         case "listReviews":
           return storage.listReviews(input.scope);
         case "mutate":
+          if (input.mutation.command.type === "savePublication")
+            throw new ProviderError({
+              code: "INVALID_ACTION",
+              message: "Журнал публикации доступен только серверному адаптеру.",
+            });
           await storage.mutate(input.mutation, controller.signal);
           return null;
       }
@@ -246,7 +266,7 @@ export function awpStoragePlugin(): Plugin {
     storage,
     new ReviewReports(NodePath.join(directory, "reports")),
   );
-  const middleware = storageMiddleware(storage, agent, review);
+  const middleware = storageMiddleware(storage, agent, review, new Publications(storage));
   let enabled = true;
   async function configure(server: ViteDevServer | PreviewServer) {
     if (!enabled) return;

@@ -187,8 +187,29 @@ export const StorageInfo = Schema.Struct({
 export type StorageInfo = typeof StorageInfo.Type;
 // Adapters initialize before access and commit each observation (baseline + events) atomically.
 // Check AbortSignal immediately before commit; rejected operations must not change the baseline.
+// Publication control records contain hashes and native receipts, never comment bodies.
+export const PublicationRecord = Schema.Struct({
+  key: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  scope: Text,
+  repository: Text,
+  prId: Text,
+  number: Schema.Int.check(Schema.isGreaterThan(0)),
+  headSha: Text,
+  baseSha: Text,
+  actor: Text,
+  kind: Schema.Literals(["approve", "request_changes", "comment"]),
+  attemptedAt: UtcTimestamp,
+  state: Schema.Literals(["attempted", "confirmed"]),
+  nativeId: Schema.optional(Text),
+  url: Schema.optional(Text),
+  occurredAt: Schema.optional(UtcTimestamp),
+});
+export type PublicationRecord = typeof PublicationRecord.Type;
+
 export interface AwpStorage {
   initialize(): Promise<StorageInfo>;
+  savePublication(record: PublicationRecord): Promise<void>;
+  listPublications(scope?: string): Promise<readonly PublicationRecord[]>;
   observe(observation: Observation, signal?: AbortSignal): Promise<void>;
   capture(observation: Observation, snapshot: DailySnapshot, signal?: AbortSignal): Promise<void>;
   listDailySnapshots(scope: string): Promise<readonly DailySnapshot[]>;
@@ -201,6 +222,7 @@ export interface AwpStorage {
 }
 
 export const StorageCommand = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("savePublication"), record: PublicationRecord }),
   Schema.Struct({ type: Schema.Literal("importHistory"), batch: HistoryImport }),
   Schema.Struct({
     type: Schema.Literal("capture"),
@@ -218,6 +240,7 @@ export const StorageMutation = Schema.Struct({
 });
 export type StorageMutation = typeof StorageMutation.Type;
 export const StorageCall = Schema.Union([
+  Schema.Struct({ method: Schema.Literal("listPublications"), scope: Text }),
   Schema.Struct({ method: Schema.Literal("initialize") }),
   Schema.Struct({ method: Schema.Literal("listBackfills"), scope: Text }),
   Schema.Struct({ method: Schema.Literal("listEvents"), scope: Text }),

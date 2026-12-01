@@ -150,6 +150,7 @@ export const ActionReceipt = Schema.Struct({
   inline: CommentInput.fields.inline,
   createdAt: Timestamp,
   source: ProviderKind,
+  url: Schema.optional(HttpsUrl),
 });
 export type ActionReceipt = typeof ActionReceipt.Type;
 export const Snapshot = Schema.Struct({
@@ -214,6 +215,25 @@ export const ReviewInput = Schema.Struct({
   headSha: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40,64}$/i)),
 });
 export type ReviewInput = typeof ReviewInput.Type;
+export const PublicationInput = Schema.Struct({
+  ...ReviewInput.fields,
+  kind: Schema.Literals(["approve", "request_changes", "comment"]),
+  body: Schema.String.check(Schema.isMaxLength(20000)),
+});
+export type PublicationInput = typeof PublicationInput.Type;
+export const PublicationPreview = Schema.Struct({
+  token: Text,
+  expiresAt: Timestamp,
+  input: Schema.Struct({ ...PublicationInput.fields, body: Schema.String }),
+  baseSha: Text,
+  actor: Text,
+  url: HttpsUrl,
+});
+export type PublicationPreview = typeof PublicationPreview.Type;
+export const PublicationCall = Schema.Union([
+  Schema.Struct({ method: Schema.Literal("prepare"), context: Settings, input: PublicationInput }),
+  Schema.Struct({ method: Schema.Literal("confirm"), token: Text }),
+]);
 export const ReviewCall = Schema.Struct({ context: Settings, input: ReviewInput });
 export const ReviewTarget = Schema.Struct({
   pr: PullRequest,

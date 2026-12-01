@@ -142,14 +142,14 @@ function SettingsForm({ initial }: { initial: SettingsType }) {
                 }
                 options={[
                   { value: "mock", label: "Mock · локальные данные" },
-                  { value: "mcp", label: "MCP · GigaCode, чтение" },
+                  { value: "mcp", label: "MCP · GigaCode" },
                 ]}
               />
             </div>
             <div className="text-sm leading-relaxed text-muted-foreground">
               {draft.provider === "mock"
                 ? "Демонстрационный набор: 24 PR, 42 задачи, 6 участников, 3 релиза. Настройки ограничивают область данных; неизвестные репозитории и проекты дают пустой результат."
-                : "Refresh читает Git и Jira через GigaCode на сервере. Изменения в этих системах и Google Code Review пока недоступны."}
+                : "Refresh читает Git и Jira через GigaCode; Google Review готовит отчёт. Публикация в GitHub требует отдельной серверной настройки и подтверждения каждого действия."}
             </div>
           </div>
           {draft.provider === "mcp" && (

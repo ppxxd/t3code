@@ -30,7 +30,12 @@ export class AwpHttpClient {
     return this.session;
   }
   async call(
-    path: "/api/awp/storage" | "/api/awp/agent" | "/api/awp/agent-status" | "/api/awp/review",
+    path:
+      | "/api/awp/storage"
+      | "/api/awp/agent"
+      | "/api/awp/agent-status"
+      | "/api/awp/review"
+      | "/api/awp/publications",
     input: unknown,
     signal?: AbortSignal,
     timeoutMs = 15_000,
