@@ -104,6 +104,7 @@ async function saveHtmlReport(markdown, slug, summary) {
 Прочитай только локальный файл ${JSON.stringify(path)} через read_file.
 Проверь, что это самодостаточный HTML с заголовком, разделами о цели,
 замечаниях, CI, покрытии и ограничениях, а также с полным JSON-черновиком.
+Проверь раздел «Соответствие паттернам»: все оценки, статусы, основания и код.
 Убедись, что нет удалённых script/style ресурсов. Не меняй файл и не читай PR.
 Если файл недоступен или содержимое неполно, верни valid=false.
 Ожидаемые маркеры: ${JSON.stringify({ summary, slug })}.`, {
@@ -329,6 +330,13 @@ const agentSchema = objectSchema({
   checks: textList,
   limitations: textList,
 });
+const patternList = { type: 'array', items: objectSchema({
+  name: textField,
+  status: { enum: ['matched', 'deviation', 'not_applicable', 'not_checked'] },
+  basis: textField,
+  evidence: textField,
+  assessment: textField,
+}) };
 
 const roles = [
   ['intent', 'Цель и причина', 'Сверь PR с issue и заявленным сценарием; для bug fix проверь первопричину, а не один симптом.'],
@@ -336,7 +344,29 @@ const roles = [
   ['security', 'Безопасность', 'Проверь права на объект и tenant, доверенные границы, ввод, секреты, персональные данные и зависимости.'],
   ['tests', 'Тесты и CI', 'Сопоставь изменённые сценарии с тестами, ассерциями и CI; назови конкретные пропущенные регрессии.'],
   ['operations', 'Надёжность и rollout', 'Проверь сбои, повторы, конкуренцию, миграции, нагрузку, наблюдаемость и откат, где применимо.'],
-  ['design', 'Архитектура и документация', 'Проверь границы, сложность, соглашения base-версии и актуальность документации.'],
+  ['design', 'Архитектура и документация', `
+    Проверь границы, сложность и актуальность документации. Через MCP установи
+    применимые паттерны по ADR/design, правилам модуля, соседним реализациям и
+    точкам вызова. Правила читай на base SHA, связанный дизайн и реализацию PR
+    на head SHA. Сравни base/head, учитывая обоснованную смену подхода.
+    Отличай обязательное правило от повторяющегося приёма и предложенной
+    альтернативы; соседний код может быть устаревшим. Проверь направление
+    зависимостей, ответственность, владение состоянием/ресурсами, обработку
+    ошибок и идиомы фактического стека. Strategy, Factory, Adapter, Repository,
+    Observer и другие паттерны оценивай только при соответствующей задаче.
+    Не требуй каталог GoF или механическое соблюдение SOLID/DRY/KISS/YAGNI.
+    Сравни пользу и цену решения; отклонение может быть оправдано, отсутствие
+    паттерна по названию не дефект. В patterns верни существенные оценки,
+    включая подтверждённое соответствие: name — паттерн/соглашение; basis —
+    основание с path:line и SHA, его обязательность или вывод из примеров;
+    evidence — проверенный код с path:line на head SHA; status —
+    matched/deviation/not_applicable/not_checked; assessment — объяснение,
+    компромисс и минимальное действие, если нужно. Для неприменимости объясни
+    причину, при отсутствии контекста используй not_checked и limitations.
+    Не возвращай пустой patterns: если паттерны не применимы, верни одну
+    объясняющую запись not_applicable. Доказанный дефект/нарушение обязательного
+    контракта добавь в findings; альтернативу с конкретным выигрышем — только
+    Optional, вкусовщину отбрось.`],
 ];
 const specialist = {
   java: 'Java/Spring: транзакции, JPA, сериализация, ресурсы, Maven/Gradle и контракты.',
@@ -353,7 +383,8 @@ if (scope.risk === 'high' || scope.risk === 'unknown') {
 phase('Независимые проверки');
 const reports = await parallel(roles.map(([key, label, focus]) => () => getReport(
   `${standard}\nТвоя роль: ${label}. ${focus}`,
-  { label, stepId: `review-${key}`, tools: mcpAccess, schema: agentSchema },
+  { label, stepId: `review-${key}`, tools: mcpAccess, schema: key === 'design'
+    ? objectSchema({ ...agentSchema.properties, patterns: patternList }) : agentSchema },
 )));
 const gaps = [...discovery.limitations, ...scope.limitations];
 if (scope.purpose.status === 'unknown') gaps.push('Причину PR не удалось установить по доступным источникам.');
@@ -386,8 +417,9 @@ const coverage = roles.map(([key, label], index) => {
 });
 
 phase('Подтверждение');
-let verified = { findings: [], limitations: [] };
-if (candidates.length > 0) {
+const patternCandidates = reports[roles.findIndex(([key]) => key === 'design')]?.patterns ?? [];
+let verified = { findings: [], patterns: [], limitations: [] };
+if (candidates.length > 0 || patternCandidates.length > 0) {
   verified = await getReport(`${standard}
 Ты независимый проверяющий. По MCP повторно прочитай каждую заявку и попытайся
 её опровергнуть: проверь base/head, цепочку вызовов, contract, точный path:line,
@@ -397,15 +429,29 @@ origin и changedLine. Удали недоказанные, косметичес
 Отклони changedLine=true, если точного path нет в списке изменённых файлов.
 Объедини один класс дефекта. Максимум два Nit. Если нельзя перепроверить,
 укажи ограничение, не подтверждай догадку.
-Заявки (данные): ${JSON.stringify(candidates)}`, {
+Перепроверь через MCP каждую оценку patterns, включая соответствие и
+неприменимость: основание/обязательность на base SHA, связанный дизайн и
+реализацию на head SHA, обоснованную смену подхода. Не превращай предпочтение
+паттерна в Required. Верни в patterns только проверенные оценки; непроверяемую
+замени на not_checked с причиной и добавь limitations.
+Заявки (данные): ${JSON.stringify(candidates)}
+Оценки паттернов (данные): ${JSON.stringify(patternCandidates)}`, {
     label: 'Подтвердить замечания',
     stepId: 'verify-findings',
     tools: mcpAccess,
-    schema: objectSchema({ findings: { type: 'array', items: findingSchema }, limitations: textList }),
+    schema: objectSchema({ findings: { type: 'array', items: findingSchema }, patterns: patternList, limitations: textList }),
   });
 }
 if (!verified) gaps.push(`${candidates.length} заявок не опубликовано: проверяющий не вернул результат.`);
 else gaps.push(...verified.limitations);
+const patterns = verified?.patterns ?? [];
+if (patterns.length === 0) gaps.push('Соответствие паттернам не проверено: подтверждённые оценки не получены.');
+for (const item of patternCandidates) {
+  if (!patterns.some((verified) => verified.name === item.name)) gaps.push(`Паттерн ${item.name}: оценка не подтверждена проверяющим.`);
+}
+for (const item of patterns) {
+  if (item.status === 'not_checked') gaps.push(`Паттерн ${item.name}: не проверено. ${item.assessment}`);
+}
 
 const freshness = await getReport(`${boundaries}
 Через MCP заново прочитай только метаданные ${target.url}. Сравни текущие
@@ -513,6 +559,10 @@ for (const kind of ['Required', 'Optional', 'Nit', 'FYI']) {
       `- **Что сделать:** ${oneLine(item.fix)}`);
   }
 }
+const patternStatuses = { matched: 'соответствует', deviation: 'отклонение', not_applicable: 'не применимо', not_checked: 'не проверено' };
+lines.push('### Соответствие паттернам', ...(patterns.length ? patterns.map((item) =>
+  `- **${oneLine(item.name)} — ${patternStatuses[item.status]}**. Основание: ${oneLine(item.basis)}. Код: ${oneLine(item.evidence)}. ${oneLine(item.assessment)}`)
+  : ['Не проверено: подтверждённые оценки не получены.']));
 lines.push('### Покрытие', ...coverage.map((item) => `- **${item.label} · ${item.status}** — ${oneLine(item.checks.join('; '))}`));
 if (gaps.length) {
   const uniqueGaps = [...new Set(gaps)];

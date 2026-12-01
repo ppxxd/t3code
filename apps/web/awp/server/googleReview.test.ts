@@ -118,6 +118,15 @@ async function setup() {
     checksSummary: "Passed",
     limitations: [],
   };
+  const patterns = [
+    {
+      name: "Adapter",
+      status: "matched",
+      basis: `docs/design.md:8@${baseSha}`,
+      evidence: `${pr.files[0]!.path}:${line}@${pr.headSha}`,
+      assessment: "External calls stay behind the adapter.",
+    },
+  ];
   const mode = { stale: false, invalidLine: false, partial: false, closed: false };
   const calls: { method: string; step?: string | undefined; allowed: string }[] = [];
   const agent = new GigacodeAgent(
@@ -152,6 +161,7 @@ async function setup() {
       else if (step === "verify-findings")
         data = {
           findings: [{ ...finding, line: mode.invalidLine ? 99999 : line }],
+          patterns,
           limitations: [],
         };
       else
@@ -159,6 +169,7 @@ async function setup() {
           status: mode.partial ? "partial" : "complete",
           findings: step === "review-security" ? [finding] : [],
           checks: ["Read source"],
+          ...(step === "review-design" ? { patterns } : {}),
           limitations: mode.partial ? ["Limited context"] : [],
         };
       return JSON.stringify([
@@ -240,6 +251,8 @@ it("runs Google Review through HTTP, verifies escaped HTML, persists the full re
     expect(html).not.toContain("<script>");
     expect(html).toContain("<table>");
     expect(html).toContain(env.pr.headSha);
+    expect(html).toContain("Соответствие паттернам");
+    expect(html).toContain("Adapter — соответствует");
     const url = origin + "/api/awp/reports/" + report.reportId;
     expect((await fetch(url)).status).toBe(401);
     const session = await fetch(origin + "/api/awp/session", { headers: { "x-awp-client": "1" } });
