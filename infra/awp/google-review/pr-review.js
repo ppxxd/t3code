@@ -1,6 +1,6 @@
 export const meta = {
   name: 'pr-review',
-  description: 'Read-only PR review from a URL using connected MCP tools; saves an HTML report and a draft review plan.',
+  description: 'Read-only PR review from a URL using connected MCP tools; returns a chat verdict with optional HTML export.',
   whenToUse: 'When the user provides a pull request or merge request URL and asks for an independent code review through MCP.',
   phases: [
     { title: 'MCP и PR', detail: 'Ищем подключённые инструменты чтения и фиксируем версию PR.' },
@@ -14,7 +14,7 @@ export const meta = {
   ],
 };
 
-const usage = 'Используй `/google-review:pr-review https://github.com/owner/repo/pull/123` или ссылку на GitLab merge request / Bitbucket pull request. Нужен подключённый в GigaCode CLI MCP-сервер с инструментами чтения PR.';
+const usage = 'Используй `/google-review:pr-review https://github.com/owner/repo/pull/123` или ссылку на GitLab merge request / Bitbucket pull request. Для HTML добавь --html после ссылки. Нужен подключённый в GigaCode CLI MCP-сервер с инструментами чтения PR.';
 
 function parseTarget(input) {
   const value = typeof input === 'string' ? input.trim()
@@ -31,7 +31,8 @@ function parseTarget(input) {
   return null;
 }
 
-const target = parseTarget(args);
+const html = typeof args === 'string' && /\s--html\s*$/.test(args);
+const target = parseTarget(html ? args.replace(/\s--html\s*$/, '') : args);
 if (!target) return usage;
 
 const textField = { type: 'string' };
@@ -639,8 +640,9 @@ const findings = (verified?.findings ?? []).filter((item) => {
   return item.severity !== 'Nit' || ++nitCount <= 2;
 });
 const required = findings.filter((item) => item.severity === 'Required');
-phase('Материалы отчёта');
-const skillMaterial = await getReport(`
+const includeMaterials = html || args?.format === 'awp';
+if (includeMaterials) phase('Материалы отчёта');
+const skillMaterial = includeMaterials ? await getReport(`
 Подготовь только полезные дополнительные материалы к PR-отчёту. Найди навыки,
 доступные GigaCode CLI: глобальные в ~/.gigacode/skills можно читать локальными
 инструментами; проектные .gigacode/skills/<name>/SKILL.md читай только на
@@ -668,7 +670,7 @@ PR и его файлы читай исключительно через MCP н�
     markdown: textField,
     limitations: textList,
   }),
-});
+}) : null;
 
 phase('Сверка версии');
 const freshness = await getReport(`${boundaries}
@@ -694,7 +696,19 @@ const verdict = stale ? 'PR изменился — нужен новый про�
   : required.length ? 'Требуются исправления'
     : !complete ? 'Ревью неполное' : 'Обязательных исправлений не выявлено';
 
-phase('HTML-отчёт');
+if (!html && args?.format !== 'awp') {
+  const summary = [verdict, scope.headSha];
+  if (!stale) for (const item of findings) {
+    const location = item.line ? `${item.file}:${item.line}` : item.file;
+    summary.push(`- **${item.severity}** ${location} — ${item.title}. ${item.proof} ${item.impact} ${item.fix}`);
+  }
+  const checks = testEvidence?.results ?? [];
+  summary.push(checks.length ? checks.map(check => `${check.id}: ${check.status}`).join(', ') : 'Нет подтверждённых результатов тестов.');
+  for (const gap of new Set(gaps)) summary.push(`- ${gap}`);
+  return summary.join('\n');
+}
+
+if (html) phase('HTML-отчёт');
 const counts = ['Required', 'Optional', 'Nit', 'FYI']
   .map((kind) => `${kind}: ${findings.filter((item) => item.severity === kind).length}`).join(', ');
 const riskName = { low: 'низкий', medium: 'средний', high: 'высокий', unknown: 'не определён' }[scope.risk];
